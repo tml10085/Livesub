@@ -18,7 +18,8 @@ import java.util.concurrent.TimeUnit
  * 输入：16 kHz 单声道 16-bit PCM，每块 100 ms。
  * 输出：读取 inputTranscription（原文）和 outputTranscription（译文）的文字，译音丢弃不播放。
  *
- * 一个连接大约 10 分钟会被服务器关闭，所以这里在收到 goAway 或连了 9 分钟时主动换新连接。
+ * 一个连接大约 10 分钟会被服务器关闭，所以在收到 goAway 或连了 9 分钟时换新连接。
+ * 换连接时旧连接再保留几秒，让它把最后一句的译文发完。
  */
 class GeminiLiveClient(
     private val apiKey: String,
@@ -44,7 +45,17 @@ class GeminiLiveClient(
     @Volatile private var stopped = false
     @Volatile private var connectedAt = 0L
     @Volatile private var generation = 0
+    /** 正在退役的旧连接：不再发音频，但还接收它的译文。 */
+    @Volatile private var retiringGeneration = -1
+    @Volatile private var retiringWs: WebSocket? = null
     @Volatile private var failures = 0
+
+    /**
+     * 设置消息的写法。官方 API 参考把转写开关放在 setup 顶层（0）；
+     * 翻译文档的示例把它放在 generationConfig 里（1）。先用 0，服务器拒绝时换 1 再试。
+     */
+    @Volatile private var setupLayout = 0
+    private var triedOtherLayout = false
 
     fun start() {
         stopped = false
@@ -66,11 +77,11 @@ class GeminiLiveClient(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (myGen == generation) handle(text)
+                handle(myGen, text)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                if (myGen == generation) handle(bytes.utf8())
+                handle(myGen, bytes.utf8())
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -84,36 +95,45 @@ class GeminiLiveClient(
                 onDisconnected(myGen, response?.code ?: -1, reason)
             }
         })
+        // 15 秒还没完成初始化，就当作这次连接失败
+        schedule(SETUP_TIMEOUT_MS) {
+            if (myGen == generation && !ready && !stopped) {
+                ws?.cancel()
+                onDisconnected(myGen, -1, "初始化超时")
+            }
+        }
     }
 
     private fun setupMessage(): String {
+        val translation = JSONObject()
+            .put("targetLanguageCode", targetLang)
+            .put("echoTargetLanguage", false)
         val generationConfig = JSONObject()
             .put("responseModalities", JSONArray().put("AUDIO"))
-            .put("inputAudioTranscription", JSONObject())
-            .put("outputAudioTranscription", JSONObject())
-            .put(
-                "translationConfig",
-                JSONObject()
-                    .put("targetLanguageCode", targetLang)
-                    .put("echoTargetLanguage", false)
-            )
+            .put("translationConfig", translation)
         val setup = JSONObject()
             .put("model", "models/$MODEL")
             .put("generationConfig", generationConfig)
+        if (setupLayout == 0) {
+            setup.put("inputAudioTranscription", JSONObject())
+            setup.put("outputAudioTranscription", JSONObject())
+        } else {
+            generationConfig.put("inputAudioTranscription", JSONObject())
+            generationConfig.put("outputAudioTranscription", JSONObject())
+        }
         return JSONObject().put("setup", setup).toString()
     }
 
-    private fun handle(raw: String) {
+    private fun handle(gen: Int, raw: String) {
+        val isCurrent = gen == generation
+        val isRetiring = gen == retiringGeneration
+        if (!isCurrent && !isRetiring) return
         val msg = try {
             JSONObject(raw)
         } catch (e: Exception) {
             return
         }
-        if (msg.has("setupComplete")) {
-            ready = true
-            connectedAt = SystemClock.elapsedRealtime()
-            listener.onStatus("● 正在聆听（自动识别语言）")
-        }
+        // 文字：当前连接和正在退役的连接都接收
         msg.optJSONObject("serverContent")?.let { content ->
             content.optJSONObject("inputTranscription")?.optString("text")
                 ?.takeIf { it.isNotEmpty() }?.let { listener.onInput(it) }
@@ -121,8 +141,17 @@ class GeminiLiveClient(
                 ?.takeIf { it.isNotEmpty() }?.let { listener.onOutput(it) }
             if (content.optBoolean("turnComplete")) listener.onTurnComplete()
         }
+        if (!isCurrent) return
+        if (msg.has("setupComplete")) {
+            ready = true
+            failures = 0
+            connectedAt = SystemClock.elapsedRealtime()
+            listener.onStatus("● 正在聆听（自动识别语言）")
+        }
         if (msg.has("goAway")) rotate()
-        msg.optJSONObject("error")?.let { listener.onStatus("服务器提示：" + it.optString("message")) }
+        msg.optJSONObject("error")?.let {
+            listener.onStatus("服务器提示：" + it.optString("message"))
+        }
     }
 
     /** 由录音线程调用，pcm 为 100 ms 的 16 kHz 单声道小端 PCM。 */
@@ -137,24 +166,40 @@ class GeminiLiveClient(
         socket.send("{\"realtimeInput\":{\"audio\":{\"data\":\"$b64\",\"mimeType\":\"audio/pcm;rate=16000\"}}}")
     }
 
-    /** 开一个新连接替换旧连接（旧连接的回调会因为 generation 变化被忽略）。 */
+    /** 开新连接；旧连接停止发音频，保留几秒把剩下的译文收完再关。 */
     @Synchronized
     private fun rotate() {
-        if (stopped) return
+        if (stopped || !ready) return
         val old = ws
-        failures = 0
+        retiringWs?.close(1000, "rotate")
+        retiringWs = old
+        retiringGeneration = generation
         connect()
-        old?.close(1000, "rotate")
+        schedule(RETIRE_GRACE_MS) {
+            old?.close(1000, "rotate")
+            if (retiringWs === old) retiringWs = null
+        }
     }
 
     @Synchronized
     private fun onDisconnected(gen: Int, code: Int, reason: String) {
         if (gen != generation || stopped) return
+        val wasReady = ready
         generation++
         ready = false
+        val why = reason.ifBlank { "code $code" }
+
+        // 还没初始化成功就被拒绝：可能是设置消息格式不对，换另一种写法试一次
+        if (!wasReady && !triedOtherLayout && looksLikeBadSetup(why)) {
+            triedOtherLayout = true
+            setupLayout = 1 - setupLayout
+            listener.onStatus("换一种设置格式重试…")
+            schedule(300) { connect() }
+            return
+        }
+
         val lived = if (connectedAt > 0) SystemClock.elapsedRealtime() - connectedAt else 0L
         failures = if (lived > 30_000) 0 else failures + 1
-        val why = reason.ifBlank { "code $code" }
         if (isFatal(code, why) || failures >= MAX_FAILURES) {
             stopped = true
             listener.onFatal("Gemini 连接失败：$why")
@@ -162,25 +207,41 @@ class GeminiLiveClient(
         }
         listener.onStatus("重新连接中…（$why）")
         val delay = if (failures <= 1) 500L else minOf(15_000L, 1000L shl failures)
-        try {
-            scheduler.schedule(Runnable { connect() }, delay, TimeUnit.MILLISECONDS)
-        } catch (e: Exception) {
-            // 已经停止
-        }
+        schedule(delay) { connect() }
+    }
+
+    private fun looksLikeBadSetup(reason: String): Boolean {
+        val r = reason.lowercase()
+        return r.contains("unknown name") || r.contains("invalid json") ||
+            r.contains("cannot find field") || r.contains("invalid argument")
     }
 
     private fun isFatal(code: Int, reason: String): Boolean {
         val r = reason.lowercase()
         return code == 400 || code == 401 || code == 403 || code == 404 ||
             r.contains("api key") || r.contains("api_key") || r.contains("permission") ||
-            r.contains("not found") || r.contains("not supported") || r.contains("quota")
+            r.contains("not found") || r.contains("not supported") ||
+            r.contains("unknown name") || r.contains("invalid json")
+    }
+
+    private fun schedule(delayMs: Long, block: () -> Unit) {
+        try {
+            scheduler.schedule(Runnable { block() }, delayMs, TimeUnit.MILLISECONDS)
+        } catch (e: Exception) {
+            // 已经停止
+        }
     }
 
     fun stop() {
         stopped = true
-        synchronized(this) { generation++ }
+        synchronized(this) {
+            generation++
+            retiringGeneration = -1
+        }
         ws?.close(1000, "stop")
         ws = null
+        retiringWs?.close(1000, "stop")
+        retiringWs = null
         scheduler.shutdownNow()
         http.dispatcher.executorService.shutdown()
     }
@@ -190,6 +251,8 @@ class GeminiLiveClient(
         private const val WS_URL =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
         private const val ROTATE_AFTER_MS = 9 * 60 * 1000L
+        private const val RETIRE_GRACE_MS = 4000L
+        private const val SETUP_TIMEOUT_MS = 15_000L
         private const val MAX_FAILURES = 6
     }
 }
