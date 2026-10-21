@@ -1,0 +1,175 @@
+package app.livesub
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/** 浮在所有 App 上方、可上下拖动的字幕条。 */
+class SubtitleOverlay(
+    private val context: Context,
+    private val prefs: Prefs,
+    showOriginal: Boolean,
+    textSizeSp: Float,
+    private val onClose: () -> Unit,
+) {
+    private val wm = context.getSystemService(WindowManager::class.java)
+    private val dp = context.resources.displayMetrics.density
+
+    private val root = LinearLayout(context)
+    private val status = TextView(context)
+    private val original = TextView(context)
+    private val translation = TextView(context)
+    private var shown = false
+
+    private val params = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT,
+    )
+
+    init {
+        val pad = (10 * dp).toInt()
+        root.orientation = LinearLayout.VERTICAL
+        root.background = GradientDrawable().apply {
+            setColor(0xB3000000.toInt())
+            cornerRadius = 14 * dp
+        }
+        root.setPadding(pad, pad / 2, pad, pad)
+
+        val topRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        status.setTextColor(0xFF9E9E9E.toInt())
+        status.textSize = 11f
+        status.setSingleLine(true)
+        topRow.addView(
+            status,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        val close = TextView(context).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            setPadding(pad * 2, 0, pad / 2, 0)
+            setOnClickListener { onClose() }
+        }
+        topRow.addView(close)
+        root.addView(topRow)
+
+        original.setTextColor(0xFFBDBDBD.toInt())
+        original.textSize = textSizeSp * 0.72f
+        original.maxLines = 2
+        original.visibility = if (showOriginal) View.VISIBLE else View.GONE
+        root.addView(original)
+
+        translation.setTextColor(Color.WHITE)
+        translation.textSize = textSizeSp
+        translation.setShadowLayer(3f, 0f, 1f, Color.BLACK)
+        translation.text = "等待有人说话…"
+        root.addView(translation)
+
+        params.gravity = Gravity.TOP or Gravity.START
+        setupDrag()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupDrag() {
+        var startY = 0
+        var touchY = 0f
+        root.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startY = params.y
+                    touchY = event.rawY
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    params.y = clampY(startY + (event.rawY - touchY).toInt())
+                    if (shown) wm.updateViewLayout(root, params)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    prefs.overlayY = params.y
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    fun show() {
+        if (shown) return
+        layoutForScreen()
+        wm.addView(root, params)
+        shown = true
+    }
+
+    /** 横竖屏切换后重新计算宽度和位置。 */
+    fun relayout() {
+        if (!shown) return
+        layoutForScreen()
+        wm.updateViewLayout(root, params)
+    }
+
+    fun hide() {
+        if (!shown) return
+        try {
+            wm.removeView(root)
+        } catch (e: Exception) {
+            // 已经移除
+        }
+        shown = false
+    }
+
+    fun setStatus(text: String) {
+        status.text = text
+    }
+
+    fun setOriginal(text: String) {
+        original.text = text
+    }
+
+    fun setTranslation(previous: String, current: String) {
+        val sb = SpannableStringBuilder()
+        if (previous.isNotEmpty()) {
+            sb.append(previous.takeLast(80))
+            sb.setSpan(
+                ForegroundColorSpan(0xFFBDBDBD.toInt()), 0, sb.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            if (current.isNotEmpty()) sb.append("\n")
+        }
+        sb.append(current)
+        translation.text = sb
+    }
+
+    private fun layoutForScreen() {
+        val metrics = context.resources.displayMetrics
+        val margin = (12 * dp).toInt()
+        params.width = minOf(metrics.widthPixels - 2 * margin, (720 * dp).toInt())
+        params.x = (metrics.widthPixels - params.width) / 2
+        val saved = prefs.overlayY
+        params.y = clampY(if (saved >= 0) saved else (metrics.heightPixels * 0.62).toInt())
+    }
+
+    private fun clampY(y: Int): Int {
+        val height = context.resources.displayMetrics.heightPixels
+        return y.coerceIn(0, maxOf(0, height - (120 * dp).toInt()))
+    }
+}

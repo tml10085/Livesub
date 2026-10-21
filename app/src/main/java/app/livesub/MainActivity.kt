@@ -1,0 +1,170 @@
+package app.livesub
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+
+class MainActivity : Activity() {
+
+    private lateinit var keyEdit: EditText
+    private lateinit var langSpinner: Spinner
+    private lateinit var sizeSpinner: Spinner
+    private lateinit var originalCheck: CheckBox
+    private lateinit var statusText: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        keyEdit = findViewById(R.id.apiKey)
+        langSpinner = findViewById(R.id.targetLang)
+        sizeSpinner = findViewById(R.id.textSize)
+        originalCheck = findViewById(R.id.showOriginal)
+        statusText = findViewById(R.id.status)
+
+        langSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, Prefs.LANG_LABELS
+        )
+        sizeSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, Prefs.SIZE_LABELS
+        )
+
+        val prefs = Prefs(this)
+        keyEdit.setText(prefs.apiKey)
+        langSpinner.setSelection(prefs.langIndex.coerceIn(Prefs.LANG_CODES.indices))
+        sizeSpinner.setSelection(prefs.sizeIndex.coerceIn(Prefs.SIZES.indices))
+        originalCheck.isChecked = prefs.showOriginal
+
+        findViewById<Button>(R.id.startBtn).setOnClickListener { onStartClicked() }
+        findViewById<Button>(R.id.stopBtn).setOnClickListener {
+            stopService(Intent(this, CaptureService::class.java))
+            statusText.postDelayed({ refreshStatus() }, 300)
+        }
+        findViewById<Button>(R.id.overlayBtn).setOnClickListener { openOverlaySettings() }
+        findViewById<Button>(R.id.appSettingsBtn).setOnClickListener {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+            )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshStatus()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        savePrefs()
+    }
+
+    private fun refreshStatus() {
+        val err = CaptureService.lastError
+        statusText.text = when {
+            CaptureService.running -> "状态：运行中"
+            err != null -> "状态：已停止。上次错误：$err"
+            else -> "状态：未运行"
+        }
+    }
+
+    private fun savePrefs() {
+        val prefs = Prefs(this)
+        prefs.apiKey = keyEdit.text.toString().trim()
+        prefs.langIndex = langSpinner.selectedItemPosition
+        prefs.sizeIndex = sizeSpinner.selectedItemPosition
+        prefs.showOriginal = originalCheck.isChecked
+    }
+
+    private fun onStartClicked() {
+        savePrefs()
+        if (Prefs(this).apiKey.isEmpty()) {
+            toast("请先填写 Gemini API Key")
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            toast("请允许“显示悬浮窗”，然后返回再点开始")
+            openOverlaySettings()
+            return
+        }
+        val needed = mutableListOf<String>()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            needed += Manifest.permission.RECORD_AUDIO
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed += Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (needed.isNotEmpty()) {
+            requestPermissions(needed.toTypedArray(), REQ_PERMISSIONS)
+        } else {
+            requestProjection()
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_PERMISSIONS) return
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            requestProjection()
+        } else {
+            toast("需要“录音”权限才能捕获视频声音")
+        }
+    }
+
+    private fun requestProjection() {
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        val intent = if (Build.VERSION.SDK_INT >= 34) {
+            // 强制“整个屏幕”模式，避免只录单个 App 时抓不到视频 App 的声音
+            mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            mpm.createScreenCaptureIntent()
+        }
+        startActivityForResult(intent, REQ_PROJECTION)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_PROJECTION) return
+        if (resultCode != RESULT_OK || data == null) {
+            toast("已取消录屏授权")
+            return
+        }
+        CaptureService.lastError = null
+        val intent = Intent(this, CaptureService::class.java)
+            .putExtra(CaptureService.EXTRA_RESULT_CODE, resultCode)
+            .putExtra(CaptureService.EXTRA_DATA, data)
+        startForegroundService(intent)
+        statusText.text = "状态：运行中，现在可以切到视频 App 了"
+        toast("已开始，切到视频 App 播放即可")
+    }
+
+    private fun openOverlaySettings() {
+        startActivity(
+            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+        )
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+
+    companion object {
+        private const val REQ_PERMISSIONS = 1
+        private const val REQ_PROJECTION = 2
+    }
+}
