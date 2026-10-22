@@ -44,11 +44,24 @@ class FastSubtitler(
     private var minInterval = BASE_INTERVAL_MS
     private var throttled = false
 
+    /** 连续说话太久还没定稿时调用，让识别模型立即定稿（由 CaptureService 接到识别连接上）。 */
+    var onForceFinalize: (() -> Unit)? = null
+    /** 当前这段没定稿的话从什么时候开始说的。 */
+    private var speakingSince = 0L
+    private var lastForceAt = 0L
+
     fun onInterim(text: String) {
         if (stopped) return
         val t = text.trim()
         if (t.isEmpty()) return
         interim = mergeInterim(interim, t)
+        val now = SystemClock.uptimeMillis()
+        if (speakingSince == 0L) speakingSince = now
+        // AI 配音等几乎不停顿的语音：连续说超过 6 秒还没定稿，就主动让识别模型定稿
+        if (now - speakingSince > FORCE_FINAL_AFTER_MS && now - lastForceAt > FORCE_FINAL_AFTER_MS) {
+            lastForceAt = now
+            onForceFinalize?.invoke()
+        }
         showSource()
         schedule()
     }
@@ -78,6 +91,7 @@ class FastSubtitler(
         if (pendingFinal.isNotEmpty()) pendingFinal.append(' ')
         pendingFinal.append(t)
         interim = ""
+        speakingSince = 0L
         showSource()
         schedule()
     }
@@ -89,6 +103,19 @@ class FastSubtitler(
             if (isNotEmpty()) append(' ')
             append(interim)
         }
+    }
+
+    /**
+     * 要翻译的半句。太长时只取最后一段（从词与词之间的空格处截开），
+     * 避免整段越来越长、翻译越来越慢直到超时。
+     */
+    private fun partialSource(): String {
+        val full = currentSource()
+        if (full.length <= MAX_PARTIAL_CHARS) return full
+        val start = full.length - MAX_PARTIAL_CHARS
+        val space = full.indexOf(' ', start)
+        val cut = if (space in start until full.length - 1) space + 1 else start
+        return full.substring(cut)
     }
 
     private fun showSource() {
@@ -107,7 +134,7 @@ class FastSubtitler(
             return
         }
         val isArchive = shouldArchive()
-        val text = if (isArchive) pendingFinal.toString() else currentSource()
+        val text = if (isArchive) pendingFinal.toString() else partialSource()
         if (!worthRequesting(text, isArchive)) return
         val interval = if (isArchive) minInterval else maxOf(minInterval, PARTIAL_INTERVAL_MS)
         val delay = (lastRequestAt + interval - SystemClock.uptimeMillis()).coerceAtLeast(0L)
@@ -123,10 +150,15 @@ class FastSubtitler(
         // 等待期间情况可能变了，按现在的状态重新决定
         val isArchive = shouldArchive()
         val finalSnapshot = pendingFinal.toString()
-        val text = if (isArchive) finalSnapshot else currentSource()
+        val text = if (isArchive) finalSnapshot else partialSource()
         if (!worthRequesting(text, isArchive)) return
-        // 因为太长而提前归档时，只翻译定稿那部分；上一版译文覆盖的内容更多，不能当参考
-        val draftForRequest = if (isArchive && interim.isNotEmpty()) "" else draft
+        // 上一版译文只有在对应的原文和这次从同一处开始时才能当参考：
+        // 因为太长提前归档、或半句太长被截掉开头时，覆盖范围不同，不传
+        val draftForRequest = when {
+            isArchive && interim.isNotEmpty() -> ""
+            draftSource.isNotEmpty() && text.startsWith(draftSource.take(8)) -> draft
+            else -> ""
+        }
 
         inFlight = true
         lastRequestAt = SystemClock.uptimeMillis()
@@ -162,11 +194,20 @@ class FastSubtitler(
                     inFlight = false
                     if (stopped) return
                     throttled = true
-                    minInterval = (minInterval * 2).coerceAtMost(MAX_INTERVAL_MS)
-                    if (httpCode == 429) {
-                        ui.showStatus("免费额度限速中，字幕刷新变慢（${minInterval / 1000} 秒/次）")
-                    } else {
-                        ui.showStatus("翻译出错：${message.take(60)}")
+                    when {
+                        httpCode == 429 -> {
+                            minInterval = (minInterval * 2).coerceAtMost(MAX_INTERVAL_MS)
+                            ui.showStatus("免费额度限速中，字幕刷新变慢（${minInterval / 1000} 秒/次）")
+                        }
+                        message == "超时" -> {
+                            // 超时本身已经等了很久，不再大幅拉长间隔，直接用最新内容重试
+                            minInterval = (minInterval * 5 / 4).coerceAtMost(MAX_INTERVAL_MS)
+                            ui.showStatus("翻译超时，正在用最新内容重试…")
+                        }
+                        else -> {
+                            minInterval = (minInterval * 2).coerceAtMost(MAX_INTERVAL_MS)
+                            ui.showStatus("翻译出错：${message.take(60)}")
+                        }
                     }
                     // 允许用同样的内容重试
                     lastRequestedText = ""
@@ -221,5 +262,9 @@ class FastSubtitler(
         /** 一直说个不停时，定稿积累到这么长就先归档一段，避免整句越来越长。 */
         private const val ARCHIVE_CHARS = 60
         private const val CONTEXT_SIZE = 3
+        /** 连续说话多久还没定稿，就主动让识别模型定稿。 */
+        private const val FORCE_FINAL_AFTER_MS = 6000L
+        /** 半句翻译最多取多少字（太长会让翻译变慢、超时）。 */
+        private const val MAX_PARTIAL_CHARS = 100
     }
 }

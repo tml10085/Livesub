@@ -59,12 +59,12 @@ class GeminiLiveClient(
     @Volatile private var failures = 0
 
     /**
-     * 设置消息的写法。官方 API 参考把转写开关放在 setup 顶层（0）；
-     * 翻译文档的示例把它放在 generationConfig 里（1）。先用 0，服务器拒绝时换 1 再试。
+     * 设置消息的写法，服务器拒绝时换另一种再试一次：
+     * - TRANSLATE：官方 API 参考把转写开关放在 setup 顶层（0）；翻译文档示例放在 generationConfig 里（1）。
+     * - TRANSCRIBE：带缩短断句停顿的 realtimeInputConfig（0）；不带（1），以防该模型不接受这个参数。
      */
     @Volatile private var setupLayout = 0
-    /** 识别模式按官方识别文档的写法，不需要换写法重试。 */
-    private var triedOtherLayout = kind == Kind.TRANSCRIBE
+    private var triedOtherLayout = false
 
     fun start() {
         stopped = false
@@ -124,6 +124,18 @@ class GeminiLiveClient(
                     JSONObject().put("responseModalities", JSONArray().put("TEXT"))
                 )
                 .put("inputAudioTranscription", JSONObject().put("languageCodes", languages))
+            if (setupLayout == 0) {
+                // 停顿 300 毫秒就算一句话说完：AI 配音这类几乎不停顿的语音也能断句
+                setup.put(
+                    "realtimeInputConfig",
+                    JSONObject().put(
+                        "automaticActivityDetection",
+                        JSONObject()
+                            .put("silenceDurationMs", VAD_SILENCE_MS)
+                            .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                    )
+                )
+            }
             return JSONObject().put("setup", setup).toString()
         }
         val translation = JSONObject()
@@ -194,13 +206,23 @@ class GeminiLiveClient(
         socket.send("{\"realtimeInput\":{\"audio\":{\"data\":\"$b64\",\"mimeType\":\"audio/pcm;rate=16000\"}}}")
     }
 
+    /**
+     * 让识别模型立即把正在说的内容定稿（官方文档里的“混合 VAD”用法）。
+     * 之后继续发送的音频会自动重新打开音频流。
+     */
+    fun forceEndOfSpeech() {
+        val socket = ws ?: return
+        if (!ready || stopped) return
+        socket.send(AUDIO_STREAM_END)
+    }
+
     /** 开新连接；旧连接停止发音频，保留几秒把剩下的译文收完再关。 */
     @Synchronized
     private fun rotate() {
         if (stopped || !ready) return
         val old = ws
         // 告诉旧连接音频结束，让它把正在说的半句定稿发回来
-        old?.send("{\"realtimeInput\":{\"audioStreamEnd\":true}}")
+        old?.send(AUDIO_STREAM_END)
         retiringWs?.close(1000, "rotate")
         retiringWs = old
         retiringGeneration = generation
@@ -285,5 +307,7 @@ class GeminiLiveClient(
         private const val RETIRE_GRACE_MS = 4000L
         private const val SETUP_TIMEOUT_MS = 15_000L
         private const val MAX_FAILURES = 6
+        private const val VAD_SILENCE_MS = 300
+        private const val AUDIO_STREAM_END = "{\"realtimeInput\":{\"audioStreamEnd\":true}}"
     }
 }

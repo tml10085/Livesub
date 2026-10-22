@@ -115,6 +115,8 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
                     prefs.apiKey, GeminiLiveClient.Kind.TRANSLATE, prefs.langCode, this
                 )
             }
+            // 快速模式：连续说话太久时，让识别连接主动定稿
+            fast?.onForceFinalize = { gemini?.forceEndOfSpeech() }
             gemini?.start()
             startCapture(proj)
             running = true

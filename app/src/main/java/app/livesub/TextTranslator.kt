@@ -11,6 +11,7 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -28,10 +29,11 @@ class TextTranslator(
     }
 
     private val main = Handler(Looper.getMainLooper())
+    // 字幕要求快：一次翻译超过 12 秒就放弃，用更新的内容重试
     private val http = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
         .build()
     @Volatile private var stopped = false
 
@@ -83,7 +85,7 @@ class TextTranslator(
             )
             .put(
                 "generationConfig",
-                JSONObject().put("temperature", 0.2).put("maxOutputTokens", 512)
+                JSONObject().put("temperature", 0.2).put("maxOutputTokens", 400)
             )
 
         val request = Request.Builder()
@@ -94,7 +96,8 @@ class TextTranslator(
 
         http.newCall(request).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: Call, e: IOException) {
-                post { callback.onError(-1, e.message ?: "网络错误") }
+                val message = if (e is InterruptedIOException) "超时" else e.message ?: "网络错误"
+                post { callback.onError(-1, message) }
             }
 
             override fun onResponse(call: Call, response: Response) {
