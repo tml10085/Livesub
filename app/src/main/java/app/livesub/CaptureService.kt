@@ -64,6 +64,15 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
         }
 
         val prefs = Prefs(this)
+        LogStore.startSession(
+            this, prefs.saveLogs, prefs.apiKey,
+            listOf(
+                "模式：" + if (prefs.fastMode) "快速（识别 + 文字翻译）" else "标准（同声传译）",
+                "源语言：" + if (prefs.fastMode) prefs.sourceName + " (" + prefs.sourceCode.ifEmpty { "自动" } + ")" else "自动",
+                "目标语言：${prefs.langName} (${prefs.langCode})",
+                "字号 ${prefs.textSizeSp}sp · 背景不透明度 ${prefs.backgroundAlpha} · 显示原文 ${prefs.showOriginal}",
+            )
+        )
         try {
             val mpm = getSystemService(MediaProjectionManager::class.java)
             val proj = mpm.getMediaProjection(resultCode, data)
@@ -206,6 +215,7 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
             }
         }
         val audio = chosen ?: throw IllegalStateException("无法捕获系统声音")
+        LogStore.log("audio", "开始捕获系统声音，采样率 $rate Hz")
         record = audio
         capturing = true
         val inRate = rate
@@ -225,6 +235,10 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
             main.post { fail("录音启动失败：${e.message}") }
             return
         }
+        // 每 10 秒记录一次声音电平：全是 0 说明没抓到声音（例如视频 App 禁止录音）
+        var statChunks = 0
+        var statSumRms = 0.0
+        var statPeak = 0
         while (capturing) {
             var offset = 0
             while (offset < inChunk && capturing) {
@@ -238,10 +252,25 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
             }
             if (!capturing) break
             resample(input, inChunk, output)
+            var sumSq = 0.0
             for (i in 0 until OUT_CHUNK) {
                 val s = output[i].toInt()
                 bytes[2 * i] = (s and 0xFF).toByte()
                 bytes[2 * i + 1] = ((s shr 8) and 0xFF).toByte()
+                sumSq += s.toDouble() * s
+                val a = if (s < 0) -s else s
+                if (a > statPeak) statPeak = a
+            }
+            statSumRms += Math.sqrt(sumSq / OUT_CHUNK)
+            statChunks++
+            if (statChunks >= 100) {
+                LogStore.log(
+                    "audio",
+                    "最近 10 秒：平均音量 ${(statSumRms / statChunks).toInt()}，峰值 $statPeak（满量程 32767）"
+                )
+                statChunks = 0
+                statSumRms = 0.0
+                statPeak = 0
             }
             gemini?.sendAudio(bytes)
         }
@@ -306,6 +335,7 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
     // ---- 停止与清理 ----
 
     private fun fail(message: String) {
+        LogStore.log("error", message)
         lastError = message
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         stopAll()
@@ -343,6 +373,8 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
 
         translated.clear()
         source.clear()
+        // 启动途中失败（running 还没变成 true）也要结束日志会话；没开始的会话调用它不会写任何东西
+        LogStore.endSession(lastError?.let { "出错：$it" } ?: "用户停止")
         running = false
         notifyState()
     }

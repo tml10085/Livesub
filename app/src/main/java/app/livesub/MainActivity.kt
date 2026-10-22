@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.AppOpsManager
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionConfig
@@ -11,7 +12,9 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Process
+import android.provider.MediaStore
 import android.provider.Settings
 import android.text.InputType
 import android.view.View
@@ -35,6 +38,7 @@ class MainActivity : Activity() {
     private lateinit var sizeSpinner: Spinner
     private lateinit var opacitySpinner: Spinner
     private lateinit var originalSwitch: Switch
+    private lateinit var logSwitch: Switch
     private lateinit var toggleBtn: Button
     private lateinit var statusPill: TextView
     private lateinit var statusDetail: TextView
@@ -56,6 +60,7 @@ class MainActivity : Activity() {
         sizeSpinner = findViewById(R.id.textSize)
         opacitySpinner = findViewById(R.id.opacity)
         originalSwitch = findViewById(R.id.showOriginal)
+        logSwitch = findViewById(R.id.saveLogs)
         toggleBtn = findViewById(R.id.toggleBtn)
         statusPill = findViewById(R.id.statusPill)
         statusDetail = findViewById(R.id.statusDetail)
@@ -75,6 +80,7 @@ class MainActivity : Activity() {
         sizeSpinner.setSelection(prefs.sizeIndex.coerceIn(Prefs.SIZES.indices))
         opacitySpinner.setSelection(prefs.opacityIndex.coerceIn(Prefs.OPACITIES.indices))
         originalSwitch.isChecked = prefs.showOriginal
+        logSwitch.isChecked = prefs.saveLogs
         updateModeViews()
 
         modeGroup.setOnCheckedChangeListener { _, _ -> updateModeViews() }
@@ -95,6 +101,7 @@ class MainActivity : Activity() {
                 if (CaptureService.running) "已还原，下次开始翻译时生效" else "已还原字幕条大小和位置"
             )
         }
+        findViewById<TextView>(R.id.exportLog).setOnClickListener { exportLatestLog() }
         findViewById<TextView>(R.id.overlayBtn).setOnClickListener { openOverlaySettings() }
         findViewById<TextView>(R.id.appSettingsBtn).setOnClickListener {
             startActivity(
@@ -178,6 +185,41 @@ class MainActivity : Activity() {
         prefs.sizeIndex = sizeSpinner.selectedItemPosition
         prefs.opacityIndex = opacitySpinner.selectedItemPosition
         prefs.showOriginal = originalSwitch.isChecked
+        prefs.saveLogs = logSwitch.isChecked
+    }
+
+    /**
+     * 把最近一次日志复制到“下载/Livesub”文件夹（安卓 10 起不需要存储权限），
+     * 然后弹出分享菜单，方便直接发出去。
+     */
+    private fun exportLatestLog() {
+        LogStore.flushBlocking()
+        val file = LogStore.latestFile(this)
+        if (file == null) {
+            toast("还没有日志：打开“保存运行日志”后开始翻译一次")
+            return
+        }
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+                put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Livesub")
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("无法创建文件")
+            contentResolver.openOutputStream(uri).use { out ->
+                requireNotNull(out) { "无法写入文件" }
+                file.inputStream().use { it.copyTo(out) }
+            }
+            toast("已保存到：下载/Livesub/${file.name}")
+            val share = Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(share, "发送日志"))
+        } catch (e: Exception) {
+            toast("导出失败：${e.message}")
+        }
     }
 
     private fun onStartClicked() {

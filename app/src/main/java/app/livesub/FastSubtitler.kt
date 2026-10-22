@@ -130,6 +130,7 @@ class FastSubtitler(
         if (stopped || inFlight || scheduled) return
         // 定稿内容和刚翻译过的整句完全一样：直接用那版译文归档，不再发请求
         if (shouldArchive() && draft.isNotEmpty() && pendingFinal.toString() == draftSource) {
+            LogStore.log("字幕", "定稿与上次翻译内容相同，直接复用译文归档")
             archive(draftSource, draft)
             return
         }
@@ -185,9 +186,16 @@ class FastSubtitler(
                         draft = translation
                         draftSource = text
                         ui.showTranslation(translation)
+                    } else {
+                        LogStore.log("字幕", "丢弃过期的半句译文")
                     }
                     // seq 变了：这段整句译文包含了已归档的内容，丢掉，等下一次
                     schedule()
+                }
+
+                override fun onModelSwitched(model: String, reason: String) {
+                    if (stopped) return
+                    ui.showStatus("翻译模型$reason，已换用 $model")
                 }
 
                 override fun onError(httpCode: Int, message: String) {
@@ -209,6 +217,7 @@ class FastSubtitler(
                             ui.showStatus("翻译出错：${message.take(60)}")
                         }
                     }
+                    LogStore.log("字幕", "翻译失败（$httpCode $message），间隔调到 $minInterval 毫秒")
                     // 允许用同样的内容重试
                     lastRequestedText = ""
                     schedule()
@@ -237,6 +246,7 @@ class FastSubtitler(
         } else {
             pendingFinal.setLength(0)
         }
+        LogStore.log("字幕", "归档：${LogStore.clip(finalText, 80)} → ${LogStore.clip(translation, 80)}")
         history.addLast(finalText to translation)
         while (history.size > CONTEXT_SIZE) history.removeFirst()
         archiveSeq++

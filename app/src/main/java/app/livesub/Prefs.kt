@@ -27,6 +27,10 @@ class Prefs(context: Context) {
         get() = sp.getInt("sizeIndex", 1)
         set(value) = sp.edit().putInt("sizeIndex", value).apply()
 
+    var saveLogs: Boolean
+        get() = sp.getBoolean("saveLogs", true)
+        set(value) = sp.edit().putBoolean("saveLogs", value).apply()
+
     var opacityIndex: Int
         get() = sp.getInt("opacityIndex", 1)
         set(value) = sp.edit().putInt("opacityIndex", value).apply()

@@ -77,11 +77,14 @@ class GeminiLiveClient(
         ready = false
         connectedAt = 0L
         val myGen = ++generation
+        log("连接 #$myGen 开始（模型 ${if (kind == Kind.TRANSCRIBE) TRANSCRIBE_MODEL else MODEL}，设置写法 $setupLayout）")
         val request = Request.Builder().url(WS_URL + apiKey).build()
         ws = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (myGen != generation) return
-                webSocket.send(setupMessage())
+                val setup = setupMessage()
+                log("连接 #$myGen 已打开，发送设置：$setup")
+                webSocket.send(setup)
                 listener.onStatus("已连接，正在初始化…")
             }
 
@@ -94,6 +97,7 @@ class GeminiLiveClient(
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                log("连接 #$myGen 被服务器关闭：code=$code reason=$reason")
                 webSocket.close(1000, null)
                 onDisconnected(myGen, code, reason)
             }
@@ -101,12 +105,14 @@ class GeminiLiveClient(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 val reason = response?.message?.takeIf { it.isNotBlank() }
                     ?: t.message ?: t.javaClass.simpleName
+                log("连接 #$myGen 失败：${t.javaClass.simpleName}: ${t.message} · HTTP ${response?.code}")
                 onDisconnected(myGen, response?.code ?: -1, reason)
             }
         })
         // 15 秒还没完成初始化，就当作这次连接失败
         schedule(SETUP_TIMEOUT_MS) {
             if (myGen == generation && !ready && !stopped) {
+                log("连接 #$myGen 初始化超时（${SETUP_TIMEOUT_MS / 1000} 秒没收到 setupComplete）")
                 ws?.cancel()
                 onDisconnected(myGen, -1, "初始化超时")
             }
@@ -166,18 +172,34 @@ class GeminiLiveClient(
         } catch (e: Exception) {
             return
         }
+        val tag = if (isCurrent) "#$gen" else "#$gen(旧)"
+        // 记录服务器发来的、不是普通内容的消息（音频除外），方便排查
+        val keys = msg.keys().asSequence().filter { it != "serverContent" && it != "usageMetadata" }.toList()
+        if (keys.isNotEmpty()) log("$tag 收到 ${keys.joinToString()}：${LogStore.clip(raw, 300)}")
+
         // 文字：当前连接和正在退役的连接都接收
         msg.optJSONObject("serverContent")?.let { content ->
             // 临时结果只看当前连接，避免新旧连接的半句互相覆盖
             if (isCurrent) {
-                content.optJSONObject("interimInputTranscription")?.optString("text")
-                    ?.let { listener.onInterim(it) }
+                content.optJSONObject("interimInputTranscription")?.optString("text")?.let {
+                    log("$tag 临时：${LogStore.clip(it, 120)}")
+                    listener.onInterim(it)
+                }
             }
             content.optJSONObject("inputTranscription")?.optString("text")
-                ?.takeIf { it.isNotEmpty() }?.let { listener.onInput(it) }
+                ?.takeIf { it.isNotEmpty() }?.let {
+                    log("$tag 原文定稿：${LogStore.clip(it)}")
+                    listener.onInput(it)
+                }
             content.optJSONObject("outputTranscription")?.optString("text")
-                ?.takeIf { it.isNotEmpty() }?.let { listener.onOutput(it) }
-            if (content.optBoolean("turnComplete")) listener.onTurnComplete()
+                ?.takeIf { it.isNotEmpty() }?.let {
+                    log("$tag 译文片段：${LogStore.clip(it)}")
+                    listener.onOutput(it)
+                }
+            if (content.optBoolean("turnComplete")) {
+                log("$tag turnComplete")
+                listener.onTurnComplete()
+            }
         }
         if (!isCurrent) return
         if (msg.has("setupComplete")) {
@@ -213,13 +235,19 @@ class GeminiLiveClient(
     fun forceEndOfSpeech() {
         val socket = ws ?: return
         if (!ready || stopped) return
+        log("连续说话太久，发送 audioStreamEnd 强制定稿")
         socket.send(AUDIO_STREAM_END)
+    }
+
+    private fun log(message: String) {
+        LogStore.log(if (kind == Kind.TRANSCRIBE) "识别" else "同传", message)
     }
 
     /** 开新连接；旧连接停止发音频，保留几秒把剩下的译文收完再关。 */
     @Synchronized
     private fun rotate() {
         if (stopped || !ready) return
+        log("换新连接（连接时长到期或收到 goAway），旧连接 #$generation 保留 ${RETIRE_GRACE_MS / 1000} 秒")
         val old = ws
         // 告诉旧连接音频结束，让它把正在说的半句定稿发回来
         old?.send(AUDIO_STREAM_END)
@@ -245,6 +273,7 @@ class GeminiLiveClient(
         if (!wasReady && !triedOtherLayout && looksLikeBadSetup(why)) {
             triedOtherLayout = true
             setupLayout = 1 - setupLayout
+            log("设置被拒绝（$why），换设置写法 $setupLayout 重试")
             listener.onStatus("换一种设置格式重试…")
             schedule(300) { connect() }
             return
@@ -254,11 +283,13 @@ class GeminiLiveClient(
         failures = if (lived > 30_000) 0 else failures + 1
         if (isFatal(code, why) || failures >= MAX_FAILURES) {
             stopped = true
+            log("放弃重连（连续失败 $failures 次，code=$code，$why）")
             listener.onFatal("Gemini 连接失败：$why")
             return
         }
         listener.onStatus("重新连接中…（$why）")
         val delay = if (failures <= 1) 500L else minOf(15_000L, 1000L shl failures)
+        log("断开（code=$code，$why），$delay 毫秒后重连，连续失败 $failures 次")
         schedule(delay) { connect() }
     }
 

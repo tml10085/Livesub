@@ -15,8 +15,11 @@ import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
 
 /**
- * 用 Gemini 文字模型（gemini-3.5-flash-lite）翻译一小段识别出来的原文。
- * 回调都在主线程上执行。
+ * 用 Gemini 文字模型翻译一小段识别出来的原文。回调都在主线程上执行。
+ *
+ * 主模型是 gemini-3.5-flash-lite。它繁忙（503 / high demand）、限速（429）、不可用（404、500）
+ * 时，自动换下一个同样有免费额度的模型并立即重试；超时则只换模型、不立即重试。
+ * 用备用模型 5 分钟后，下一次请求再试回主模型。
  */
 class TextTranslator(
     private val apiKey: String,
@@ -26,7 +29,13 @@ class TextTranslator(
     interface Callback {
         fun onResult(translation: String)
         fun onError(httpCode: Int, message: String)
+        /** 换了翻译模型（在 onResult/onError 之前调用）。 */
+        fun onModelSwitched(model: String, reason: String) {}
     }
+
+    @Volatile private var modelIndex = 0
+    @Volatile private var switchedAt = 0L
+    private var nextRequestId = 0
 
     private val main = Handler(Looper.getMainLooper())
     // 字幕要求快：一次翻译超过 12 秒就放弃，用更新的内容重试
@@ -87,40 +96,99 @@ class TextTranslator(
                 "generationConfig",
                 JSONObject().put("temperature", 0.2).put("maxOutputTokens", 400)
             )
+            .toString()
 
+        val id = ++nextRequestId
+        LogStore.log(
+            "翻译",
+            "#$id ${if (partial) "半句" else "整句"} ${text.length}字" +
+                (if (draft.isNotEmpty()) "，带上一版译文" else "") +
+                "，上下文 ${context.size} 句：${LogStore.clip(text)}"
+        )
+        attempt(id, body, callback, MODELS.size - 1)
+    }
+
+    /** 发一次请求；碰到可换模型解决的错误时，换下一个模型再试（最多把每个模型都试一遍）。 */
+    private fun attempt(id: Int, body: String, callback: Callback, retriesLeft: Int) {
+        if (stopped) return
+        // 用备用模型一段时间后，试回主模型
+        if (modelIndex != 0 && System.currentTimeMillis() - switchedAt > BACK_TO_PRIMARY_MS) {
+            modelIndex = 0
+            LogStore.log("翻译", "备用模型已用 ${BACK_TO_PRIMARY_MS / 60000} 分钟，试回主模型 ${MODELS[0]}")
+        }
+        val model = MODELS[modelIndex]
+        val started = System.currentTimeMillis()
         val request = Request.Builder()
-            .url("$BASE_URL/$MODEL:generateContent")
+            .url("$BASE_URL/$model:generateContent")
             .header("x-goog-api-key", apiKey)
-            .post(body.toString().toRequestBody(JSON))
+            .post(body.toRequestBody(JSON))
             .build()
 
-        http.newCall(request).enqueue(object : okhttp3.Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                val message = if (e is InterruptedIOException) "超时" else e.message ?: "网络错误"
-                post { callback.onError(-1, message) }
-            }
+        try {
+            http.newCall(request).enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    val ms = System.currentTimeMillis() - started
+                    if (e is InterruptedIOException) {
+                        LogStore.log("翻译", "#$id $model 超时（$ms 毫秒）")
+                        // 超时可能是这个模型太忙：下次换一个，这次不立即重试（字幕那边会用更新的内容再发）
+                        switchModel(model, "超时", callback)
+                        post { callback.onError(-1, "超时") }
+                    } else {
+                        LogStore.log("翻译", "#$id $model 网络错误（$ms 毫秒）：${e.javaClass.simpleName}: ${e.message}")
+                        post { callback.onError(-1, e.message ?: "网络错误") }
+                    }
+                }
 
-            override fun onResponse(call: Call, response: Response) {
-                val code = response.code
-                val raw = response.body?.string().orEmpty()
-                response.close()
-                if (code != 200) {
-                    val message = try {
-                        JSONObject(raw).optJSONObject("error")?.optString("message")
-                    } catch (e: Exception) {
-                        null
-                    } ?: "HTTP $code"
-                    post { callback.onError(code, message) }
-                    return
+                override fun onResponse(call: Call, response: Response) {
+                    val ms = System.currentTimeMillis() - started
+                    val code = response.code
+                    val raw = response.body?.string().orEmpty()
+                    response.close()
+                    if (code != 200) {
+                        val message = try {
+                            JSONObject(raw).optJSONObject("error")?.optString("message")
+                        } catch (e: Exception) {
+                            null
+                        } ?: "HTTP $code"
+                        LogStore.log("翻译", "#$id $model 出错 HTTP $code（$ms 毫秒）：${LogStore.clip(raw, 400)}")
+                        if (shouldSwitch(code, message) && retriesLeft > 0) {
+                            switchModel(model, if (code == 429) "限速" else "繁忙或不可用（HTTP $code）", callback)
+                            attempt(id, body, callback, retriesLeft - 1)
+                        } else {
+                            post { callback.onError(code, message) }
+                        }
+                        return
+                    }
+                    val text = parse(raw)
+                    if (text == null) {
+                        LogStore.log("翻译", "#$id $model 没有返回译文（$ms 毫秒）：${LogStore.clip(raw, 400)}")
+                        post { callback.onError(code, "模型没有返回译文") }
+                    } else {
+                        LogStore.log("翻译", "#$id $model 完成（$ms 毫秒）：${LogStore.clip(text)}")
+                        post { callback.onResult(text) }
+                    }
                 }
-                val text = parse(raw)
-                if (text == null) {
-                    post { callback.onError(code, "模型没有返回译文") }
-                } else {
-                    post { callback.onResult(text) }
-                }
-            }
-        })
+            })
+        } catch (e: Exception) {
+            // 已经停止（线程池已关闭）
+        }
+    }
+
+    private fun shouldSwitch(code: Int, message: String): Boolean {
+        val m = message.lowercase()
+        return code == 429 || code == 404 || code == 500 || code == 503 ||
+            m.contains("high demand") || m.contains("overloaded") || m.contains("unavailable")
+    }
+
+    /** 当前模型出问题时换下一个（多个请求同时失败时只换一次）。 */
+    @Synchronized
+    private fun switchModel(failedModel: String, reason: String, callback: Callback) {
+        if (MODELS[modelIndex] != failedModel) return
+        modelIndex = (modelIndex + 1) % MODELS.size
+        switchedAt = System.currentTimeMillis()
+        val next = MODELS[modelIndex]
+        LogStore.log("翻译", "$failedModel $reason，换用 $next")
+        post { callback.onModelSwitched(next, reason) }
     }
 
     /** 取第一个候选里所有非“思考”部分的文字。 */
@@ -152,7 +220,9 @@ class TextTranslator(
     }
 
     companion object {
-        const val MODEL = "gemini-3.5-flash-lite"
+        /** 依次尝试的翻译模型，都有免费额度（见 Gemini API 价格页）。 */
+        val MODELS = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite")
+        private const val BACK_TO_PRIMARY_MS = 5 * 60 * 1000L
         private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
         private val JSON = "application/json; charset=utf-8".toMediaType()
     }

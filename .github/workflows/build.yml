@@ -27,18 +27,18 @@ jobs:
         run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk "LiveSub-${{ github.run_number }}.apk"
+        run: cp app/build/outputs/apk/debug/app-debug.apk "Livesub-${{ github.run_number }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: LiveSub-${{ github.run_number }}
-          path: LiveSub-*.apk
+          name: Livesub-${{ github.run_number }}
+          path: Livesub-*.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: LiveSub build ${{ github.run_number }}
-          body: 手机上点下面的 LiveSub-${{ github.run_number }}.apk 下载安装。
-          files: LiveSub-*.apk
+          name: Livesub build ${{ github.run_number }}
+          body: 手机上点下面的 Livesub-${{ github.run_number }}.apk 下载安装。
+          files: Livesub-*.apk
           make_latest: true

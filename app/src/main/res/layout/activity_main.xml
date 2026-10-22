@@ -246,6 +246,25 @@
                 android:layout_width="match_parent"
                 android:text="应用设置（小米请把省电策略设为“无限制”）" />
 
+            <Switch
+                android:id="@+id/saveLogs"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="保存运行日志（排查问题用）"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp" />
+
+            <TextView
+                style="@style/Hint"
+                android:text="日志只存在手机里，不含 API Key。遇到问题时导出发给开发者。" />
+
+            <TextView
+                android:id="@+id/exportLog"
+                style="@style/TextButton"
+                android:layout_width="match_parent"
+                android:text="导出最近一次日志" />
+
             <TextView
                 android:id="@+id/helpToggle"
                 style="@style/TextButton"
