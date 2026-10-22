@@ -77,7 +77,14 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
             overlay = SubtitleOverlay(this, prefs, prefs.showOriginal, prefs.textSizeSp) {
                 stopAll()
             }.also {
-                it.show()
+                try {
+                    it.show()
+                } catch (e: Exception) {
+                    throw IllegalStateException(
+                        "无法显示悬浮字幕，请在系统设置里允许本 App“显示在其他应用的上层”" +
+                            "（小米：应用设置 → 权限管理 → 其他权限 → 显示悬浮窗）"
+                    )
+                }
                 it.setStatus("正在连接 Gemini…")
             }
             gemini = GeminiLiveClient(prefs.apiKey, prefs.langCode, this).also { it.start() }

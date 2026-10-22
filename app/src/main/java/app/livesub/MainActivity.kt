@@ -2,6 +2,8 @@ package app.livesub
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.app.AppOpsManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionConfig
@@ -9,6 +11,7 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.provider.Settings
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -25,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var sizeSpinner: Spinner
     private lateinit var originalCheck: CheckBox
     private lateinit var statusText: TextView
+    private var overlayCheckSkipped = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,9 +99,20 @@ class MainActivity : Activity() {
             toast("请先填写 Gemini API Key")
             return
         }
-        if (!Settings.canDrawOverlays(this)) {
-            toast("请允许“显示悬浮窗”，然后返回再点开始")
-            openOverlaySettings()
+        if (!canShowOverlay() && !overlayCheckSkipped) {
+            AlertDialog.Builder(this)
+                .setTitle("悬浮窗权限")
+                .setMessage(
+                    "系统显示本 App 还没有“显示在其他应用的上层”权限。\n\n" +
+                        "如果你已经打开了开关，可能是系统还没刷新，点“仍然开始”即可；" +
+                        "真没打开的话，点“去设置”。"
+                )
+                .setPositiveButton("仍然开始") { _, _ ->
+                    overlayCheckSkipped = true
+                    onStartClicked()
+                }
+                .setNegativeButton("去设置") { _, _ -> openOverlaySettings() }
+                .show()
             return
         }
         val needed = mutableListOf<String>()
@@ -153,6 +168,24 @@ class MainActivity : Activity() {
         startForegroundService(intent)
         statusText.text = "状态：运行中，现在可以切到视频 App 了"
         toast("已开始，切到视频 App 播放即可")
+    }
+
+    /**
+     * 小米等系统上，刚授权后 Settings.canDrawOverlays 有时仍返回 false，
+     * 所以再用 AppOps 查一次，任一个说“允许”就算有权限。
+     */
+    private fun canShowOverlay(): Boolean {
+        if (Settings.canDrawOverlays(this)) return true
+        return try {
+            val ops = getSystemService(AppOpsManager::class.java)
+            @Suppress("DEPRECATION")
+            val mode = ops.checkOpNoThrow(
+                AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, Process.myUid(), packageName
+            )
+            mode == AppOpsManager.MODE_ALLOWED
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun openOverlaySettings() {
