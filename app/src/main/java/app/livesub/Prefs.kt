@@ -27,6 +27,10 @@ class Prefs(context: Context) {
         get() = sp.getInt("sizeIndex", 1)
         set(value) = sp.edit().putInt("sizeIndex", value).apply()
 
+    var opacityIndex: Int
+        get() = sp.getInt("opacityIndex", 1)
+        set(value) = sp.edit().putInt("opacityIndex", value).apply()
+
     var showOriginal: Boolean
         get() = sp.getBoolean("showOriginal", true)
         set(value) = sp.edit().putBoolean("showOriginal", value).apply()
@@ -56,8 +60,13 @@ class Prefs(context: Context) {
     val textSizeSp: Float
         get() = SIZES[sizeIndex.coerceIn(SIZES.indices)]
 
+    /** 字幕条背景的不透明度（0–255）。 */
+    val backgroundAlpha: Int
+        get() = OPACITIES[opacityIndex.coerceIn(OPACITIES.indices)]
+
     companion object {
-        val MODE_LABELS = arrayOf("标准模式（Gemini 同传）", "快速模式（识别 + 文字翻译）")
+        val OPACITY_LABELS = arrayOf("浅", "中", "深")
+        val OPACITIES = intArrayOf(0x66, 0xB3, 0xE6)
 
         val SOURCE_LABELS = arrayOf("韩语", "日语", "英语", "自动识别")
         val SOURCE_CODES = arrayOf("ko-KR", "ja-JP", "en-US", "")

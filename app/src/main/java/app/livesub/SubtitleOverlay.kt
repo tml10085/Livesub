@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -19,8 +20,6 @@ import android.widget.TextView
 class SubtitleOverlay(
     private val context: Context,
     private val prefs: Prefs,
-    showOriginal: Boolean,
-    textSizeSp: Float,
     private val onClose: () -> Unit,
 ) {
     private val wm = context.getSystemService(WindowManager::class.java)
@@ -43,13 +42,14 @@ class SubtitleOverlay(
     )
 
     init {
-        val pad = (10 * dp).toInt()
+        val textSizeSp = prefs.textSizeSp
+        val pad = (12 * dp).toInt()
         root.orientation = LinearLayout.VERTICAL
         root.background = GradientDrawable().apply {
-            setColor(0xB3000000.toInt())
-            cornerRadius = 14 * dp
+            setColor(Color.argb(prefs.backgroundAlpha, 0x10, 0x12, 0x15))
+            cornerRadius = 16 * dp
         }
-        root.setPadding(pad, pad / 2, pad, pad)
+        root.setPadding(pad, pad / 3, pad / 2, pad)
 
         val topRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -62,25 +62,33 @@ class SubtitleOverlay(
             status,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
+        // 关闭按钮：触摸区域 40dp，方便点中
         val close = TextView(context).apply {
             text = "✕"
-            setTextColor(Color.WHITE)
-            textSize = 18f
-            setPadding(pad * 2, 0, pad / 2, 0)
+            setTextColor(0xCCFFFFFF.toInt())
+            textSize = 16f
+            gravity = Gravity.CENTER
+            minWidth = (40 * dp).toInt()
+            minHeight = (32 * dp).toInt()
             setOnClickListener { onClose() }
         }
         topRow.addView(close)
         root.addView(topRow)
 
-        original.setTextColor(0xFFBDBDBD.toInt())
+        val textEnd = pad / 2
+        original.setTextColor(0xFFB8C4D0.toInt())
         original.textSize = textSizeSp * 0.72f
         original.maxLines = 2
-        original.visibility = if (showOriginal) View.VISIBLE else View.GONE
+        original.setPadding(0, 0, textEnd, (2 * dp).toInt())
+        original.visibility = if (prefs.showOriginal) View.VISIBLE else View.GONE
         root.addView(original)
 
         translation.setTextColor(Color.WHITE)
         translation.textSize = textSizeSp
-        translation.setShadowLayer(3f, 0f, 1f, Color.BLACK)
+        translation.typeface = Typeface.DEFAULT_BOLD
+        translation.setLineSpacing(0f, 1.15f)
+        translation.setShadowLayer(4f, 0f, 1f, Color.BLACK)
+        translation.setPadding(0, 0, textEnd, 0)
         translation.text = "等待有人说话…"
         root.addView(translation)
 

@@ -13,125 +13,172 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
+import android.text.InputType
 import android.view.View
-import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.RadioGroup
 import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
 class MainActivity : Activity() {
 
     private lateinit var keyEdit: EditText
-    private lateinit var modeSpinner: Spinner
+    private lateinit var showKey: TextView
+    private lateinit var modeGroup: RadioGroup
+    private lateinit var sourceRow: View
     private lateinit var sourceSpinner: Spinner
     private lateinit var langSpinner: Spinner
     private lateinit var sizeSpinner: Spinner
-    private lateinit var originalCheck: CheckBox
-    private lateinit var statusText: TextView
+    private lateinit var opacitySpinner: Spinner
+    private lateinit var originalSwitch: Switch
+    private lateinit var toggleBtn: Button
+    private lateinit var statusPill: TextView
+    private lateinit var statusDetail: TextView
+    private lateinit var helpText: TextView
+    private lateinit var helpToggle: TextView
     private var overlayCheckSkipped = false
+    private var keyVisible = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
         keyEdit = findViewById(R.id.apiKey)
-        modeSpinner = findViewById(R.id.mode)
+        showKey = findViewById(R.id.showKey)
+        modeGroup = findViewById(R.id.modeGroup)
+        sourceRow = findViewById(R.id.sourceRow)
         sourceSpinner = findViewById(R.id.sourceLang)
         langSpinner = findViewById(R.id.targetLang)
         sizeSpinner = findViewById(R.id.textSize)
-        originalCheck = findViewById(R.id.showOriginal)
-        statusText = findViewById(R.id.status)
+        opacitySpinner = findViewById(R.id.opacity)
+        originalSwitch = findViewById(R.id.showOriginal)
+        toggleBtn = findViewById(R.id.toggleBtn)
+        statusPill = findViewById(R.id.statusPill)
+        statusDetail = findViewById(R.id.statusDetail)
+        helpText = findViewById(R.id.helpText)
+        helpToggle = findViewById(R.id.helpToggle)
 
-        modeSpinner.adapter = ArrayAdapter(
-            this, android.R.layout.simple_spinner_dropdown_item, Prefs.MODE_LABELS
-        )
-        sourceSpinner.adapter = ArrayAdapter(
-            this, android.R.layout.simple_spinner_dropdown_item, Prefs.SOURCE_LABELS
-        )
-        langSpinner.adapter = ArrayAdapter(
-            this, android.R.layout.simple_spinner_dropdown_item, Prefs.LANG_LABELS
-        )
-        sizeSpinner.adapter = ArrayAdapter(
-            this, android.R.layout.simple_spinner_dropdown_item, Prefs.SIZE_LABELS
-        )
+        sourceSpinner.adapter = adapter(Prefs.SOURCE_LABELS)
+        langSpinner.adapter = adapter(Prefs.LANG_LABELS)
+        sizeSpinner.adapter = adapter(Prefs.SIZE_LABELS)
+        opacitySpinner.adapter = adapter(Prefs.OPACITY_LABELS)
 
         val prefs = Prefs(this)
         keyEdit.setText(prefs.apiKey)
-        modeSpinner.setSelection(prefs.modeIndex.coerceIn(Prefs.MODE_LABELS.indices))
+        modeGroup.check(if (prefs.fastMode) R.id.modeFast else R.id.modeStandard)
         sourceSpinner.setSelection(prefs.sourceIndex.coerceIn(Prefs.SOURCE_CODES.indices))
-        updateModeViews(prefs.modeIndex)
-        modeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                updateModeViews(pos)
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
         langSpinner.setSelection(prefs.langIndex.coerceIn(Prefs.LANG_CODES.indices))
         sizeSpinner.setSelection(prefs.sizeIndex.coerceIn(Prefs.SIZES.indices))
-        originalCheck.isChecked = prefs.showOriginal
+        opacitySpinner.setSelection(prefs.opacityIndex.coerceIn(Prefs.OPACITIES.indices))
+        originalSwitch.isChecked = prefs.showOriginal
+        updateModeViews()
 
-        findViewById<Button>(R.id.startBtn).setOnClickListener { onStartClicked() }
-        findViewById<Button>(R.id.stopBtn).setOnClickListener {
-            stopService(Intent(this, CaptureService::class.java))
-            statusText.postDelayed({ refreshStatus() }, 300)
+        modeGroup.setOnCheckedChangeListener { _, _ -> updateModeViews() }
+        showKey.setOnClickListener { toggleKeyVisible() }
+        findViewById<TextView>(R.id.getKey).setOnClickListener {
+            openUrl("https://aistudio.google.com/apikey")
         }
-        findViewById<Button>(R.id.overlayBtn).setOnClickListener { openOverlaySettings() }
-        findViewById<Button>(R.id.appSettingsBtn).setOnClickListener {
+        toggleBtn.setOnClickListener {
+            if (CaptureService.running) {
+                stopService(Intent(this, CaptureService::class.java))
+            } else {
+                onStartClicked()
+            }
+        }
+        findViewById<TextView>(R.id.overlayBtn).setOnClickListener { openOverlaySettings() }
+        findViewById<TextView>(R.id.appSettingsBtn).setOnClickListener {
             startActivity(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
             )
+        }
+        helpToggle.setOnClickListener {
+            val show = helpText.visibility != View.VISIBLE
+            helpText.visibility = if (show) View.VISIBLE else View.GONE
+            helpToggle.text = if (show) "使用说明 ▴" else "使用说明 ▾"
         }
     }
 
     override fun onResume() {
         super.onResume()
+        CaptureService.stateListener = { refreshStatus() }
         refreshStatus()
     }
 
     override fun onPause() {
         super.onPause()
+        CaptureService.stateListener = null
         savePrefs()
     }
 
+    private fun adapter(items: Array<String>) =
+        ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, items)
+
     private fun refreshStatus() {
+        val running = CaptureService.running
         val err = CaptureService.lastError
-        statusText.text = when {
-            CaptureService.running -> "状态：运行中"
-            err != null -> "状态：已停止。上次错误：$err"
-            else -> "状态：未运行"
+        when {
+            running -> {
+                statusPill.text = "● 运行中"
+                statusPill.setTextColor(getColor(R.color.success))
+            }
+            err != null -> {
+                statusPill.text = "● 已停止"
+                statusPill.setTextColor(getColor(R.color.danger))
+            }
+            else -> {
+                statusPill.text = "○ 未运行"
+                statusPill.setTextColor(getColor(R.color.text_secondary))
+            }
         }
+        if (!running && err != null) {
+            statusDetail.text = "上次错误：$err"
+            statusDetail.visibility = View.VISIBLE
+        } else {
+            statusDetail.visibility = View.GONE
+        }
+        toggleBtn.text = if (running) "停止翻译" else "开始翻译"
+        toggleBtn.setBackgroundResource(
+            if (running) R.drawable.bg_button_danger else R.drawable.bg_button_primary
+        )
     }
 
     /** 标准模式自动识别语言，只有快速模式需要选源语言。 */
-    private fun updateModeViews(mode: Int) {
-        val fast = mode == 1
-        val visibility = if (fast) View.VISIBLE else View.GONE
-        findViewById<TextView>(R.id.sourceLabel).visibility = visibility
-        sourceSpinner.visibility = visibility
-        findViewById<TextView>(R.id.modeHint).setText(
-            if (fast) R.string.hint_fast else R.string.hint_standard
-        )
+    private fun updateModeViews() {
+        val fast = modeGroup.checkedRadioButtonId == R.id.modeFast
+        sourceRow.visibility = if (fast) View.VISIBLE else View.GONE
+    }
+
+    private fun toggleKeyVisible() {
+        keyVisible = !keyVisible
+        keyEdit.inputType = InputType.TYPE_CLASS_TEXT or if (keyVisible) {
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        } else {
+            InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        keyEdit.setSelection(keyEdit.text.length)
+        showKey.text = if (keyVisible) "隐藏" else "显示"
     }
 
     private fun savePrefs() {
         val prefs = Prefs(this)
         prefs.apiKey = keyEdit.text.toString().trim()
-        prefs.modeIndex = modeSpinner.selectedItemPosition
+        prefs.modeIndex = if (modeGroup.checkedRadioButtonId == R.id.modeFast) 1 else 0
         prefs.sourceIndex = sourceSpinner.selectedItemPosition
         prefs.langIndex = langSpinner.selectedItemPosition
         prefs.sizeIndex = sizeSpinner.selectedItemPosition
-        prefs.showOriginal = originalCheck.isChecked
+        prefs.opacityIndex = opacitySpinner.selectedItemPosition
+        prefs.showOriginal = originalSwitch.isChecked
     }
 
     private fun onStartClicked() {
         savePrefs()
         if (Prefs(this).apiKey.isEmpty()) {
             toast("请先填写 Gemini API Key")
+            keyEdit.requestFocus()
             return
         }
         if (!canShowOverlay() && !overlayCheckSkipped) {
@@ -201,7 +248,6 @@ class MainActivity : Activity() {
             .putExtra(CaptureService.EXTRA_RESULT_CODE, resultCode)
             .putExtra(CaptureService.EXTRA_DATA, data)
         startForegroundService(intent)
-        statusText.text = "状态：运行中，现在可以切到视频 App 了"
         toast("已开始，切到视频 App 播放即可")
     }
 
@@ -227,6 +273,14 @@ class MainActivity : Activity() {
         startActivity(
             Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
         )
+    }
+
+    private fun openUrl(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            toast("没有找到浏览器")
+        }
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()

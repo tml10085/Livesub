@@ -76,7 +76,7 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
             }, main)
             projection = proj
 
-            overlay = SubtitleOverlay(this, prefs, prefs.showOriginal, prefs.textSizeSp) {
+            overlay = SubtitleOverlay(this, prefs) {
                 stopAll()
             }.also {
                 try {
@@ -119,6 +119,7 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
             startCapture(proj)
             running = true
             lastError = null
+            notifyState()
         } catch (e: Exception) {
             fail("启动失败：${e.message ?: e.javaClass.simpleName}")
         }
@@ -341,6 +342,11 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
         translated.clear()
         source.clear()
         running = false
+        notifyState()
+    }
+
+    private fun notifyState() {
+        main.post { stateListener?.invoke() }
     }
 
     private fun stopAll() {
@@ -374,5 +380,8 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
 
         @Volatile var running = false
         @Volatile var lastError: String? = null
+
+        /** 主界面在前台时设置，服务开始/停止时在主线程回调，用来刷新按钮和状态。 */
+        var stateListener: (() -> Unit)? = null
     }
 }
