@@ -2,6 +2,16 @@
 
 一个很小的安卓 App：捕获手机里正在播放的视频/直播声音，实时发给 Google Gemini Live Translate（`gemini-3.5-live-translate-preview`），把译文显示成浮在屏幕上的字幕。源语言自动识别（韩语、日语、英语等 70 多种），默认翻译成简体中文。
 
+## 两种模式
+
+| | 标准模式 | 快速模式 |
+| --- | --- | --- |
+| 模型 | `gemini-3.5-live-translate-preview`（同声传译） | `gemini-3.5-transcribe-live`（实时识别）+ `gemini-3.5-flash-lite`（文字翻译） |
+| 语言 | 自动识别 | 需要选视频里说的语言 |
+| 延迟 | 约 3 秒 | 更快；正在说的半句会先出粗译，再随着听到的内容更新 |
+| 流量 | 较大（服务器会回传译音） | 小（只有文字） |
+| 免费额度 | 有 | 两个模型都有；翻译请求较频繁，碰到限速会自动放慢刷新 |
+
 ## 下载
 
 每次推送到 `main`，GitHub Actions 会自动编译，并在 **Releases** 里发布一个新的 `LiveSub-编号.apk`。用手机打开本仓库的 Releases 页面，点最新的 APK 下载安装即可。新版本可以直接覆盖安装。
@@ -29,6 +39,8 @@
 | --- | --- |
 | `MainActivity.kt` | 设置界面、申请权限、发起录屏授权 |
 | `CaptureService.kt` | 前台服务：捕获系统声音，降采样到 16 kHz，送给 Gemini |
-| `GeminiLiveClient.kt` | WebSocket 连接、断线重连、约 9 分钟自动换连接 |
+| `GeminiLiveClient.kt` | WebSocket 连接（同传或识别）、断线重连、约 9 分钟自动换连接 |
+| `FastSubtitler.kt` | 快速模式：定稿句优先翻译、半句先出粗译、限速时自动放慢 |
+| `TextTranslator.kt` | 调用 Gemini 文字模型翻译，带前几句上下文 |
 | `SubtitleOverlay.kt` | 悬浮字幕条 |
 | `LineBuffer.kt` | 把逐字返回的文字拼成句子 |

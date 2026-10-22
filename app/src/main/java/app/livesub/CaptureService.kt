@@ -34,6 +34,8 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
     @Volatile private var capturing = false
     @Volatile private var gemini: GeminiLiveClient? = null
     private var overlay: SubtitleOverlay? = null
+    /** 快速模式时非空。 */
+    private var fast: FastSubtitler? = null
     private val translated = LineBuffer()
     private val source = LineBuffer()
     private var stopping = false
@@ -87,7 +89,33 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
                 }
                 it.setStatus("正在连接 Gemini…")
             }
-            gemini = GeminiLiveClient(prefs.apiKey, prefs.langCode, this).also { it.start() }
+            gemini = if (prefs.fastMode) {
+                val ov = overlay
+                fast = FastSubtitler(
+                    TextTranslator(prefs.apiKey, prefs.sourceName, prefs.langName),
+                    object : FastSubtitler.Ui {
+                        override fun showSource(text: String) {
+                            ov?.setOriginal(text)
+                        }
+
+                        override fun showTranslation(previous: String, current: String) {
+                            ov?.setTranslation(previous, current)
+                        }
+
+                        override fun showStatus(text: String) {
+                            ov?.setStatus(text)
+                        }
+                    }
+                )
+                GeminiLiveClient(
+                    prefs.apiKey, GeminiLiveClient.Kind.TRANSCRIBE, prefs.sourceCode, this
+                )
+            } else {
+                GeminiLiveClient(
+                    prefs.apiKey, GeminiLiveClient.Kind.TRANSLATE, prefs.langCode, this
+                )
+            }
+            gemini?.start()
             startCapture(proj)
             running = true
             lastError = null
@@ -240,9 +268,18 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
 
     override fun onInput(text: String) {
         main.post {
-            source.add(text)
-            overlay?.setOriginal(source.latest(60))
+            val f = fast
+            if (f != null) {
+                f.onFinal(text)
+            } else {
+                source.add(text)
+                overlay?.setOriginal(source.latest(60))
+            }
         }
+    }
+
+    override fun onInterim(text: String) {
+        main.post { fast?.onInterim(text) }
     }
 
     override fun onOutput(text: String) {
@@ -287,6 +324,8 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
 
         gemini?.stop()
         gemini = null
+        fast?.stop()
+        fast = null
 
         overlay?.hide()
         overlay = null

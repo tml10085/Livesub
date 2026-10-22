@@ -146,6 +146,11 @@ class SubtitleOverlay(
     }
 
     fun setTranslation(previous: String, current: String) {
+        // 只有一行时用白色显示，不要把最新的一句显示成灰色
+        if (current.isEmpty()) {
+            translation.text = previous.takeLast(120)
+            return
+        }
         val sb = SpannableStringBuilder()
         if (previous.isNotEmpty()) {
             sb.append(previous.takeLast(80))

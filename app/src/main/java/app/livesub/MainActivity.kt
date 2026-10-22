@@ -13,6 +13,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
+import android.view.View
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
@@ -24,6 +26,8 @@ import android.widget.Toast
 class MainActivity : Activity() {
 
     private lateinit var keyEdit: EditText
+    private lateinit var modeSpinner: Spinner
+    private lateinit var sourceSpinner: Spinner
     private lateinit var langSpinner: Spinner
     private lateinit var sizeSpinner: Spinner
     private lateinit var originalCheck: CheckBox
@@ -35,11 +39,19 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
 
         keyEdit = findViewById(R.id.apiKey)
+        modeSpinner = findViewById(R.id.mode)
+        sourceSpinner = findViewById(R.id.sourceLang)
         langSpinner = findViewById(R.id.targetLang)
         sizeSpinner = findViewById(R.id.textSize)
         originalCheck = findViewById(R.id.showOriginal)
         statusText = findViewById(R.id.status)
 
+        modeSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, Prefs.MODE_LABELS
+        )
+        sourceSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, Prefs.SOURCE_LABELS
+        )
         langSpinner.adapter = ArrayAdapter(
             this, android.R.layout.simple_spinner_dropdown_item, Prefs.LANG_LABELS
         )
@@ -49,6 +61,16 @@ class MainActivity : Activity() {
 
         val prefs = Prefs(this)
         keyEdit.setText(prefs.apiKey)
+        modeSpinner.setSelection(prefs.modeIndex.coerceIn(Prefs.MODE_LABELS.indices))
+        sourceSpinner.setSelection(prefs.sourceIndex.coerceIn(Prefs.SOURCE_CODES.indices))
+        updateModeViews(prefs.modeIndex)
+        modeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                updateModeViews(pos)
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
         langSpinner.setSelection(prefs.langIndex.coerceIn(Prefs.LANG_CODES.indices))
         sizeSpinner.setSelection(prefs.sizeIndex.coerceIn(Prefs.SIZES.indices))
         originalCheck.isChecked = prefs.showOriginal
@@ -85,9 +107,22 @@ class MainActivity : Activity() {
         }
     }
 
+    /** 标准模式自动识别语言，只有快速模式需要选源语言。 */
+    private fun updateModeViews(mode: Int) {
+        val fast = mode == 1
+        val visibility = if (fast) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.sourceLabel).visibility = visibility
+        sourceSpinner.visibility = visibility
+        findViewById<TextView>(R.id.modeHint).setText(
+            if (fast) R.string.hint_fast else R.string.hint_standard
+        )
+    }
+
     private fun savePrefs() {
         val prefs = Prefs(this)
         prefs.apiKey = keyEdit.text.toString().trim()
+        prefs.modeIndex = modeSpinner.selectedItemPosition
+        prefs.sourceIndex = sourceSpinner.selectedItemPosition
         prefs.langIndex = langSpinner.selectedItemPosition
         prefs.sizeIndex = sizeSpinner.selectedItemPosition
         prefs.showOriginal = originalCheck.isChecked

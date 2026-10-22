@@ -14,23 +14,31 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * 连接 Gemini Live Translate（gemini-3.5-live-translate-preview）。
- * 输入：16 kHz 单声道 16-bit PCM，每块 100 ms。
- * 输出：读取 inputTranscription（原文）和 outputTranscription（译文）的文字，译音丢弃不播放。
+ * 连接 Gemini Live API，两种用法：
+ * - TRANSLATE：gemini-3.5-live-translate-preview 同声传译。读取原文（inputTranscription）
+ *   和译文（outputTranscription）的文字，译音丢弃不播放。
+ * - TRANSCRIBE：gemini-3.5-transcribe-live 实时语音识别。读取临时结果
+ *   （interimInputTranscription）和定稿结果（inputTranscription）。
+ * 输入都是 16 kHz 单声道 16-bit PCM，每块 100 ms。
  *
  * 一个连接大约 10 分钟会被服务器关闭，所以在收到 goAway 或连了 9 分钟时换新连接。
- * 换连接时旧连接再保留几秒，让它把最后一句的译文发完。
+ * 换连接时旧连接再保留几秒，让它把最后一句的结果发完。
  */
 class GeminiLiveClient(
     private val apiKey: String,
-    private val targetLang: String,
+    private val kind: Kind,
+    /** TRANSLATE：目标语言代码；TRANSCRIBE：识别语言代码，空字符串表示自动识别。 */
+    private val langCode: String,
     private val listener: Listener,
 ) {
+    enum class Kind { TRANSLATE, TRANSCRIBE }
+
     interface Listener {
         fun onStatus(text: String)
         fun onInput(text: String)
-        fun onOutput(text: String)
-        fun onTurnComplete()
+        fun onInterim(text: String) {}
+        fun onOutput(text: String) {}
+        fun onTurnComplete() {}
         fun onFatal(message: String)
     }
 
@@ -55,7 +63,8 @@ class GeminiLiveClient(
      * 翻译文档的示例把它放在 generationConfig 里（1）。先用 0，服务器拒绝时换 1 再试。
      */
     @Volatile private var setupLayout = 0
-    private var triedOtherLayout = false
+    /** 识别模式按官方识别文档的写法，不需要换写法重试。 */
+    private var triedOtherLayout = kind == Kind.TRANSCRIBE
 
     fun start() {
         stopped = false
@@ -105,8 +114,20 @@ class GeminiLiveClient(
     }
 
     private fun setupMessage(): String {
+        if (kind == Kind.TRANSCRIBE) {
+            val languages = JSONArray()
+            if (langCode.isNotEmpty()) languages.put(langCode)
+            val setup = JSONObject()
+                .put("model", "models/$TRANSCRIBE_MODEL")
+                .put(
+                    "generationConfig",
+                    JSONObject().put("responseModalities", JSONArray().put("TEXT"))
+                )
+                .put("inputAudioTranscription", JSONObject().put("languageCodes", languages))
+            return JSONObject().put("setup", setup).toString()
+        }
         val translation = JSONObject()
-            .put("targetLanguageCode", targetLang)
+            .put("targetLanguageCode", langCode)
             .put("echoTargetLanguage", false)
         val generationConfig = JSONObject()
             .put("responseModalities", JSONArray().put("AUDIO"))
@@ -135,6 +156,11 @@ class GeminiLiveClient(
         }
         // 文字：当前连接和正在退役的连接都接收
         msg.optJSONObject("serverContent")?.let { content ->
+            // 临时结果只看当前连接，避免新旧连接的半句互相覆盖
+            if (isCurrent) {
+                content.optJSONObject("interimInputTranscription")?.optString("text")
+                    ?.let { listener.onInterim(it) }
+            }
             content.optJSONObject("inputTranscription")?.optString("text")
                 ?.takeIf { it.isNotEmpty() }?.let { listener.onInput(it) }
             content.optJSONObject("outputTranscription")?.optString("text")
@@ -146,7 +172,9 @@ class GeminiLiveClient(
             ready = true
             failures = 0
             connectedAt = SystemClock.elapsedRealtime()
-            listener.onStatus("● 正在聆听（自动识别语言）")
+            listener.onStatus(
+                if (kind == Kind.TRANSCRIBE) "● 快速模式 · 正在聆听" else "● 正在聆听（自动识别语言）"
+            )
         }
         if (msg.has("goAway")) rotate()
         msg.optJSONObject("error")?.let {
@@ -171,6 +199,8 @@ class GeminiLiveClient(
     private fun rotate() {
         if (stopped || !ready) return
         val old = ws
+        // 告诉旧连接音频结束，让它把正在说的半句定稿发回来
+        old?.send("{\"realtimeInput\":{\"audioStreamEnd\":true}}")
         retiringWs?.close(1000, "rotate")
         retiringWs = old
         retiringGeneration = generation
@@ -248,6 +278,7 @@ class GeminiLiveClient(
 
     companion object {
         const val MODEL = "gemini-3.5-live-translate-preview"
+        const val TRANSCRIBE_MODEL = "gemini-3.5-transcribe-live"
         private const val WS_URL =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
         private const val ROTATE_AFTER_MS = 9 * 60 * 1000L
