@@ -58,6 +58,17 @@ class QwenLiveClient(
 
     private val isNewGen: Boolean = model.startsWith("qwen3.8")
 
+    /**
+     * 发音人字段放在哪里：0 = session.voice，1 = session.audio.output.voice，2 = 两处都放，
+     * -1 = 还没定（看服务器 session.created 里默认配置的写法再定）。
+     * 只要文字也得指定一个模型支持的发音人：旧共享域名默认配的 Chelsie，qwen3.8 不支持。
+     * 文档两处写法不一致，所以服务器报发音人错误时换下一种写法重试。
+     */
+    @Volatile private var voiceLayout = -1
+    @Volatile private var voiceRetries = 0
+    /** 正在因为发音人设置被拒而重试，这次断开不算失败。 */
+    @Volatile private var retryingVoice = false
+
     override fun start() {
         stopped = false
         connect()
@@ -126,9 +137,42 @@ class QwenLiveClient(
         }
     }
 
+    /** 从服务器给的默认配置里看发音人字段放在哪一层。 */
+    private fun detectVoiceLayout(created: JSONObject): Int {
+        val session = created.optJSONObject("session")
+        return when {
+            session?.optJSONObject("audio")?.optJSONObject("output")?.has("voice") == true -> 1
+            session?.has("voice") == true -> 0
+            isNewGen -> 1
+            else -> 0
+        }
+    }
+
+    /** 换下一种发音人写法；三种都试过了返回 false。 */
+    private fun nextVoiceLayout(): Boolean {
+        if (voiceRetries >= 2) return false
+        voiceLayout = if (voiceRetries == 0) (if (voiceLayout == 1) 0 else 1) else 2
+        voiceRetries++
+        return true
+    }
+
     private fun sessionUpdate(): String {
         val session = JSONObject()
             .put("translation", JSONObject().put("language", targetLang))
+        if (voiceLayout == 0 || voiceLayout == 2) session.put("voice", VOICE)
+        if (voiceLayout == 1 || voiceLayout == 2) {
+            val audio = JSONObject().put("output", JSONObject().put("voice", VOICE))
+            if (isNewGen) {
+                // 同时写上文档里的默认断句方式，免得只发 output 时把 input 的默认设置覆盖掉
+                audio.put(
+                    "input", JSONObject().put(
+                        "turn_detection",
+                        JSONObject().put("type", "speaker_detection").put("threshold", 0.5)
+                    )
+                )
+            }
+            session.put("audio", audio)
+        }
         if (isNewGen) {
             // qwen3.8：原文识别默认开启；自动识别源语言
             session.put("output_modalities", JSONArray().put("text"))
@@ -160,12 +204,14 @@ class QwenLiveClient(
 
         when (type) {
             "session.created" -> {
+                if (voiceLayout < 0) voiceLayout = detectVoiceLayout(msg)
                 val update = sessionUpdate()
                 log("#$gen 发送设置：$update")
                 socket.send(update)
             }
             "session.updated" -> {
                 ready = true
+                retryingVoice = false
                 connectedAt = System.currentTimeMillis()
                 listener.onStatus("● 正在聆听（自动识别语言）")
             }
@@ -209,7 +255,14 @@ class QwenLiveClient(
                 val message = err?.optString("message").orEmpty()
                 val text = listOf(code, message).filter { it.isNotBlank() }.joinToString("：")
                 lastError = text
-                if (isFatal(-1, text)) {
+                if (!ready && text.lowercase().contains("voice") && nextVoiceLayout()) {
+                    // 发音人写法不对：换一种写法。连接还在就直接重发设置，被关掉的话重连时用新写法
+                    retryingVoice = true
+                    val update = sessionUpdate()
+                    log("#$gen 发音人设置被拒（$text），换写法 $voiceLayout 重发：$update")
+                    listener.onStatus("换一种设置格式重试…")
+                    socket.send(update)
+                } else if (isFatal(-1, text)) {
                     synchronized(this) {
                         if (gen != generation || stopped) return
                         stopped = true
@@ -294,9 +347,17 @@ class QwenLiveClient(
     @Synchronized
     private fun onDisconnected(gen: Int, code: Int, reason: String) {
         if (gen != generation || stopped) return
+        val wasReady = ready
         generation++
         ready = false
         val why = reason.ifBlank { lastError ?: "code $code" }
+        if (retryingVoice || (!wasReady && why.lowercase().contains("voice") && nextVoiceLayout())) {
+            // 服务器因为发音人设置关了连接：用新写法马上重连，不算失败
+            retryingVoice = false
+            log("连接在调整发音人设置时断开（$why），用写法 $voiceLayout 重连")
+            schedule(300) { connect() }
+            return
+        }
         val lived = if (connectedAt > 0) System.currentTimeMillis() - connectedAt else 0L
         failures = if (lived > 30_000) 0 else failures + 1
         if (isFatal(code, why) || failures >= MAX_FAILURES) {
@@ -385,6 +446,8 @@ class QwenLiveClient(
             "wss://dashscope-intl.aliyuncs.com",
         )
         private const val SETUP_TIMEOUT_MS = 15_000L
+        /** qwen3.8 和 qwen3.5 文档里的默认发音人。 */
+        private const val VOICE = "Tina"
         private const val MAX_FAILURES = 6
 
         /** 内容事件另外按“原文/译文”记录；这些不用再记原始消息。 */
