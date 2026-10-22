@@ -215,6 +215,16 @@
                 android:text="同时显示原文"
                 android:textColor="@color/text_primary"
                 android:textSize="15sp" />
+
+            <TextView
+                style="@style/Hint"
+                android:layout_marginTop="4dp"
+                android:text="字幕条上：拖动任意位置可以移动，拖动右下角 ◢ 可以调整大小。" />
+
+            <TextView
+                android:id="@+id/resetOverlay"
+                style="@style/TextButton"
+                android:text="还原字幕条大小和位置" />
         </LinearLayout>
 
         <!-- 权限与帮助 -->

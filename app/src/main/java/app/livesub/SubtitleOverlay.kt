@@ -7,17 +7,24 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.SpannableStringBuilder
-import android.text.TextUtils
 import android.text.Spanned
+import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** 浮在所有 App 上方、可上下拖动的字幕条。 */
+/**
+ * 浮在所有 App 上方的字幕条：
+ * - 拖动字幕条任意位置可以移动；
+ * - 拖动右下角的 ◢ 可以调整宽度和高度；
+ * - 大小和位置会保存，下次启动沿用。没调过高度时，高度随文字自动变化。
+ */
 class SubtitleOverlay(
     private val context: Context,
     private val prefs: Prefs,
@@ -26,7 +33,10 @@ class SubtitleOverlay(
     private val wm = context.getSystemService(WindowManager::class.java)
     private val dp = context.resources.displayMetrics.density
 
-    private val root = LinearLayout(context)
+    /** 窗口根视图：内容 + 右下角的调整手柄叠在一起。 */
+    private val frame = FrameLayout(context)
+    private val content = LinearLayout(context)
+    private val handle = TextView(context)
     private val status = TextView(context)
     private val original = TextView(context)
     private val translation = TextView(context)
@@ -45,12 +55,18 @@ class SubtitleOverlay(
     init {
         val textSizeSp = prefs.textSizeSp
         val pad = (12 * dp).toInt()
-        root.orientation = LinearLayout.VERTICAL
-        root.background = GradientDrawable().apply {
+        frame.background = GradientDrawable().apply {
             setColor(Color.argb(prefs.backgroundAlpha, 0x10, 0x12, 0x15))
             cornerRadius = 16 * dp
         }
-        root.setPadding(pad, pad / 3, pad / 2, pad)
+        content.orientation = LinearLayout.VERTICAL
+        content.setPadding(pad, pad / 3, pad / 2, pad)
+        frame.addView(
+            content,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
 
         val topRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -74,7 +90,7 @@ class SubtitleOverlay(
             setOnClickListener { onClose() }
         }
         topRow.addView(close)
-        root.addView(topRow)
+        content.addView(topRow)
 
         val textEnd = pad / 2
         original.setTextColor(0xFFB8C4D0.toInt())
@@ -84,39 +100,99 @@ class SubtitleOverlay(
         original.ellipsize = TextUtils.TruncateAt.START
         original.setPadding(0, 0, textEnd, (2 * dp).toInt())
         original.visibility = if (prefs.showOriginal) View.VISIBLE else View.GONE
-        root.addView(original)
+        content.addView(original)
 
         translation.setTextColor(Color.WHITE)
         translation.textSize = textSizeSp
         translation.typeface = Typeface.DEFAULT_BOLD
         translation.setLineSpacing(0f, 1.15f)
         translation.setShadowLayer(4f, 0f, 1f, Color.BLACK)
-        translation.setPadding(0, 0, textEnd, 0)
+        // 右边多留一点，避免文字被右下角手柄挡住
+        translation.setPadding(0, 0, (20 * dp).toInt(), 0)
+        translation.isVerticalScrollBarEnabled = false
+        // 文字贴底：字幕条比文字高时文字在下方，装不下时系统也会优先显示最后几行
+        translation.gravity = Gravity.BOTTOM or Gravity.START
         translation.text = "等待有人说话…"
-        root.addView(translation)
+        // 占满剩余高度：手动调过高度后，字幕区跟着变大变小
+        content.addView(translation, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // 右下角的调整大小手柄
+        handle.text = "◢"
+        handle.setTextColor(0x99FFFFFF.toInt())
+        handle.textSize = 14f
+        handle.gravity = Gravity.BOTTOM or Gravity.END
+        handle.setPadding(0, 0, (6 * dp).toInt(), (4 * dp).toInt())
+        frame.addView(
+            handle,
+            FrameLayout.LayoutParams((36 * dp).toInt(), (36 * dp).toInt(), Gravity.BOTTOM or Gravity.END)
+        )
 
         params.gravity = Gravity.TOP or Gravity.START
-        setupDrag()
+        setupMove()
+        setupResize()
     }
 
+    /** 拖动字幕条移动位置（上下左右）。 */
     @SuppressLint("ClickableViewAccessibility")
-    private fun setupDrag() {
+    private fun setupMove() {
+        var startX = 0
         var startY = 0
+        var touchX = 0f
         var touchY = 0f
-        root.setOnTouchListener { _, event ->
+        frame.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    startX = params.x
                     startY = params.y
+                    touchX = event.rawX
                     touchY = event.rawY
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    params.y = clampY(startY + (event.rawY - touchY).toInt())
-                    if (shown) wm.updateViewLayout(root, params)
+                    params.x = clampX(startX + (event.rawX - touchX).toInt(), params.width)
+                    params.y = clampY(startY + (event.rawY - touchY).toInt(), currentHeight())
+                    update()
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    prefs.overlayX = params.x
                     prefs.overlayY = params.y
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    /** 拖动右下角手柄调整宽度和高度。 */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupResize() {
+        var startW = 0
+        var startH = 0
+        var touchX = 0f
+        var touchY = 0f
+        handle.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startW = params.width
+                    startH = currentHeight()
+                    touchX = event.rawX
+                    touchY = event.rawY
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val metrics = context.resources.displayMetrics
+                    params.width = (startW + (event.rawX - touchX).toInt())
+                        .coerceIn(minWidth(), maxOf(minWidth(), metrics.widthPixels - params.x))
+                    params.height = (startH + (event.rawY - touchY).toInt())
+                        .coerceIn(minHeight(), maxOf(minHeight(), metrics.heightPixels - params.y))
+                    update()
+                    scrollToEnd()
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    prefs.overlayW = params.width
+                    prefs.overlayH = params.height
                     true
                 }
                 else -> false
@@ -127,21 +203,21 @@ class SubtitleOverlay(
     fun show() {
         if (shown) return
         layoutForScreen()
-        wm.addView(root, params)
+        wm.addView(frame, params)
         shown = true
     }
 
-    /** 横竖屏切换后重新计算宽度和位置。 */
+    /** 横竖屏切换后，把大小和位置限制在新屏幕范围内。 */
     fun relayout() {
         if (!shown) return
         layoutForScreen()
-        wm.updateViewLayout(root, params)
+        update()
     }
 
     fun hide() {
         if (!shown) return
         try {
-            wm.removeView(root)
+            wm.removeView(frame)
         } catch (e: Exception) {
             // 已经移除
         }
@@ -160,32 +236,77 @@ class SubtitleOverlay(
         // 只有一行时用白色显示，不要把最新的一句显示成灰色
         if (current.isEmpty()) {
             translation.text = previous.takeLast(120)
-            return
+        } else {
+            val sb = SpannableStringBuilder()
+            if (previous.isNotEmpty()) {
+                sb.append(previous.takeLast(80))
+                sb.setSpan(
+                    ForegroundColorSpan(0xFFBDBDBD.toInt()), 0, sb.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                sb.append("\n")
+            }
+            sb.append(current)
+            translation.text = sb
         }
-        val sb = SpannableStringBuilder()
-        if (previous.isNotEmpty()) {
-            sb.append(previous.takeLast(80))
-            sb.setSpan(
-                ForegroundColorSpan(0xFFBDBDBD.toInt()), 0, sb.length,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
-            if (current.isNotEmpty()) sb.append("\n")
-        }
-        sb.append(current)
-        translation.text = sb
+        scrollToEnd()
     }
+
+    /** 字幕条调小、装不下全部文字时，滚到最后，始终显示最新的内容。 */
+    private fun scrollToEnd() {
+        translation.post {
+            val layout = translation.layout ?: return@post
+            val overflow = layout.height + translation.totalPaddingTop +
+                translation.totalPaddingBottom - translation.height
+            translation.scrollTo(0, overflow.coerceAtLeast(0))
+        }
+    }
+
+    private fun update() {
+        if (shown) wm.updateViewLayout(frame, params)
+    }
+
+    /** 没调过高度时窗口高度是自适应的，用实际显示的高度。 */
+    private fun currentHeight(): Int =
+        if (params.height > 0) params.height else frame.height.coerceAtLeast(minHeight())
 
     private fun layoutForScreen() {
         val metrics = context.resources.displayMetrics
+        val screenW = metrics.widthPixels
+        val screenH = metrics.heightPixels
         val margin = (12 * dp).toInt()
-        params.width = minOf(metrics.widthPixels - 2 * margin, (720 * dp).toInt())
-        params.x = (metrics.widthPixels - params.width) / 2
-        val saved = prefs.overlayY
-        params.y = clampY(if (saved >= 0) saved else (metrics.heightPixels * 0.62).toInt())
+
+        val savedW = prefs.overlayW
+        params.width = if (savedW > 0) {
+            savedW.coerceIn(minWidth(), maxOf(minWidth(), screenW))
+        } else {
+            minOf(screenW - 2 * margin, (720 * dp).toInt())
+        }
+        val savedH = prefs.overlayH
+        params.height = if (savedH > 0) {
+            savedH.coerceIn(minHeight(), maxOf(minHeight(), (screenH * 0.9).toInt()))
+        } else {
+            WindowManager.LayoutParams.WRAP_CONTENT
+        }
+        val savedX = prefs.overlayX
+        params.x = clampX(if (savedX >= 0) savedX else (screenW - params.width) / 2, params.width)
+        val savedY = prefs.overlayY
+        params.y = clampY(
+            if (savedY >= 0) savedY else (screenH * 0.62).toInt(),
+            if (params.height > 0) params.height else (120 * dp).toInt()
+        )
     }
 
-    private fun clampY(y: Int): Int {
-        val height = context.resources.displayMetrics.heightPixels
-        return y.coerceIn(0, maxOf(0, height - (120 * dp).toInt()))
+    private fun clampX(x: Int, width: Int): Int {
+        val screenW = context.resources.displayMetrics.widthPixels
+        return x.coerceIn(0, maxOf(0, screenW - width))
     }
+
+    private fun clampY(y: Int, height: Int): Int {
+        val screenH = context.resources.displayMetrics.heightPixels
+        return y.coerceIn(0, maxOf(0, screenH - height))
+    }
+
+    private fun minWidth() = (160 * dp).toInt()
+    private fun minHeight() = (72 * dp).toInt()
 }

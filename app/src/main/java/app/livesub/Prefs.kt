@@ -35,10 +35,31 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("showOriginal", true)
         set(value) = sp.edit().putBoolean("showOriginal", value).apply()
 
-    /** 字幕条上次被拖到的纵向位置（像素），-1 表示用默认位置。 */
+    /** 字幕条的位置和大小（像素），-1 表示用默认值；高度默认随文字自动变化。 */
+    var overlayX: Int
+        get() = sp.getInt("overlayX", -1)
+        set(value) = sp.edit().putInt("overlayX", value).apply()
+
     var overlayY: Int
         get() = sp.getInt("overlayY", -1)
         set(value) = sp.edit().putInt("overlayY", value).apply()
+
+    var overlayW: Int
+        get() = sp.getInt("overlayW", -1)
+        set(value) = sp.edit().putInt("overlayW", value).apply()
+
+    var overlayH: Int
+        get() = sp.getInt("overlayH", -1)
+        set(value) = sp.edit().putInt("overlayH", value).apply()
+
+    fun resetOverlayGeometry() {
+        sp.edit()
+            .putInt("overlayX", -1)
+            .putInt("overlayY", -1)
+            .putInt("overlayW", -1)
+            .putInt("overlayH", -1)
+            .apply()
+    }
 
     val fastMode: Boolean
         get() = modeIndex == 1

@@ -89,6 +89,12 @@ class MainActivity : Activity() {
                 onStartClicked()
             }
         }
+        findViewById<TextView>(R.id.resetOverlay).setOnClickListener {
+            Prefs(this).resetOverlayGeometry()
+            toast(
+                if (CaptureService.running) "已还原，下次开始翻译时生效" else "已还原字幕条大小和位置"
+            )
+        }
         findViewById<TextView>(R.id.overlayBtn).setOnClickListener { openOverlaySettings() }
         findViewById<TextView>(R.id.appSettingsBtn).setOnClickListener {
             startActivity(
