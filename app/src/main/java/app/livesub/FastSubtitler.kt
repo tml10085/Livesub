@@ -33,6 +33,8 @@ class FastSubtitler(
     private var stopped = false
     private var lastRequestAt = 0L
     private var lastInterimRequested = ""
+    /** 每来一句定稿加 1，用来识别过期的半句译文。 */
+    private var utteranceSeq = 0
     private var minInterval = BASE_INTERVAL_MS
     private var throttled = false
 
@@ -67,6 +69,8 @@ class FastSubtitler(
         if (stopped) return
         val t = text.trim()
         if (t.isEmpty()) return
+        // 进入下一句：之后回来的上一句半句译文都作废
+        utteranceSeq++
         if (pendingFinal.isNotEmpty()) pendingFinal.append(' ')
         pendingFinal.append(t)
         interim = ""
@@ -110,12 +114,14 @@ class FastSubtitler(
         inFlight = true
         lastRequestAt = SystemClock.uptimeMillis()
         if (!isFinal) lastInterimRequested = text
+        val seqAtRequest = utteranceSeq
 
         translator.translate(text, history.toList(), partial = !isFinal, object : TextTranslator.Callback {
             override fun onResult(translation: String) {
                 inFlight = false
                 if (stopped) return
-                minInterval = (minInterval - 250).coerceAtLeast(BASE_INTERVAL_MS)
+                // 成功后逐步恢复：每次缩短到 3/4，大约 10 次成功就回到正常速度
+                minInterval = (minInterval * 3 / 4).coerceAtLeast(BASE_INTERVAL_MS)
                 if (throttled && minInterval == BASE_INTERVAL_MS) {
                     throttled = false
                     ui.showStatus("● 快速模式 · 正在聆听")
@@ -134,8 +140,9 @@ class FastSubtitler(
                     while (history.size > CONTEXT_SIZE) history.removeFirst()
                     previousLine = translation
                     currentLine = ""
-                } else if (interim.isNotEmpty() || pendingFinal.isNotEmpty()) {
-                    // 半句的译文；如果这期间这句话已经定稿，就不再显示旧的半句
+                } else if (seqAtRequest == utteranceSeq && interim.isNotEmpty()) {
+                    // 半句的译文：只有这句话还没说完时才显示；
+                    // 如果这期间这句已经定稿（seq 变了），旧的半句译文直接丢掉
                     currentLine = translation
                 }
                 ui.showTranslation(previousLine, currentLine)
