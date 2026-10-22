@@ -42,6 +42,10 @@ class SubtitleOverlay(
     private val translation = TextView(context)
     private var shown = false
 
+    /** 译文颜色，以及上一句用的暗一点的同色。 */
+    private val textColor = prefs.textColor
+    private val previousColor = (textColor and 0x00FFFFFF) or (0xA6 shl 24)
+
     private val params = WindowManager.LayoutParams(
         WindowManager.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
@@ -55,6 +59,9 @@ class SubtitleOverlay(
     init {
         val textSizeSp = prefs.textSizeSp
         val pad = (12 * dp).toInt()
+        // 背景越透明，文字阴影越重，保证在亮色画面上也看得清
+        val transparent = prefs.backgroundAlpha < 0x80
+        val shadowRadius = if (transparent) 6f else 4f
         frame.background = GradientDrawable().apply {
             setColor(Color.argb(prefs.backgroundAlpha, 0x10, 0x12, 0x15))
             cornerRadius = 16 * dp
@@ -75,6 +82,7 @@ class SubtitleOverlay(
         status.setTextColor(0xFF9E9E9E.toInt())
         status.textSize = 11f
         status.setSingleLine(true)
+        if (transparent) status.setShadowLayer(4f, 0f, 1f, Color.BLACK)
         topRow.addView(
             status,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -84,6 +92,7 @@ class SubtitleOverlay(
             text = "✕"
             setTextColor(0xCCFFFFFF.toInt())
             textSize = 16f
+            if (transparent) setShadowLayer(4f, 0f, 1f, Color.BLACK)
             gravity = Gravity.CENTER
             minWidth = (40 * dp).toInt()
             minHeight = (32 * dp).toInt()
@@ -95,6 +104,7 @@ class SubtitleOverlay(
         val textEnd = pad / 2
         original.setTextColor(0xFFB8C4D0.toInt())
         original.textSize = textSizeSp * 0.68f
+        if (transparent) original.setShadowLayer(shadowRadius, 0f, 1f, Color.BLACK)
         // 原文只占一行，超长时省略前面、保留最新说的部分，把位置留给中文
         original.setSingleLine(true)
         original.ellipsize = TextUtils.TruncateAt.START
@@ -102,11 +112,11 @@ class SubtitleOverlay(
         original.visibility = if (prefs.showOriginal) View.VISIBLE else View.GONE
         content.addView(original)
 
-        translation.setTextColor(Color.WHITE)
+        translation.setTextColor(textColor)
         translation.textSize = textSizeSp
         translation.typeface = Typeface.DEFAULT_BOLD
         translation.setLineSpacing(0f, 1.15f)
-        translation.setShadowLayer(4f, 0f, 1f, Color.BLACK)
+        translation.setShadowLayer(shadowRadius, 0f, 1f, Color.BLACK)
         // 右边多留一点，避免文字被右下角手柄挡住
         translation.setPadding(0, 0, (20 * dp).toInt(), 0)
         translation.isVerticalScrollBarEnabled = false
@@ -120,6 +130,7 @@ class SubtitleOverlay(
         handle.text = "◢"
         handle.setTextColor(0x99FFFFFF.toInt())
         handle.textSize = 14f
+        if (transparent) handle.setShadowLayer(4f, 0f, 1f, Color.BLACK)
         handle.gravity = Gravity.BOTTOM or Gravity.END
         handle.setPadding(0, 0, (6 * dp).toInt(), (4 * dp).toInt())
         frame.addView(
@@ -233,7 +244,7 @@ class SubtitleOverlay(
     }
 
     fun setTranslation(previous: String, current: String) {
-        // 只有一行时用白色显示，不要把最新的一句显示成灰色
+        // 只有一行时用正常颜色显示，不要把最新的一句显示成暗色
         if (current.isEmpty()) {
             translation.text = previous.takeLast(120)
         } else {
@@ -241,7 +252,7 @@ class SubtitleOverlay(
             if (previous.isNotEmpty()) {
                 sb.append(previous.takeLast(80))
                 sb.setSpan(
-                    ForegroundColorSpan(0xFFBDBDBD.toInt()), 0, sb.length,
+                    ForegroundColorSpan(previousColor), 0, sb.length,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
                 sb.append("\n")

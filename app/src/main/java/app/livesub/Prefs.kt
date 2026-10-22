@@ -6,9 +6,27 @@ import android.content.Context
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("livesub", Context.MODE_PRIVATE)
 
+    /** 翻译服务：PROVIDER_GEMINI 或 PROVIDER_QWEN。 */
+    var provider: Int
+        get() = sp.getInt("provider", PROVIDER_GEMINI).coerceIn(PROVIDER_LABELS.indices)
+        set(value) = sp.edit().putInt("provider", value).apply()
+
+    /** Gemini 的 Key（沿用旧版本的存储名）。 */
     var apiKey: String
         get() = sp.getString("apiKey", "") ?: ""
         set(value) = sp.edit().putString("apiKey", value).apply()
+
+    var qwenKey: String
+        get() = sp.getString("qwenKey", "") ?: ""
+        set(value) = sp.edit().putString("qwenKey", value).apply()
+
+    var qwenRegionIndex: Int
+        get() = sp.getInt("qwenRegion", 0).coerceIn(QWEN_REGION_LABELS.indices)
+        set(value) = sp.edit().putInt("qwenRegion", value).apply()
+
+    var qwenModelIndex: Int
+        get() = sp.getInt("qwenModel", 0).coerceIn(QWEN_MODELS.indices)
+        set(value) = sp.edit().putInt("qwenModel", value).apply()
 
     var langIndex: Int
         get() = sp.getInt("langIndex", 0)
@@ -22,9 +40,24 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("saveLogs", true)
         set(value) = sp.edit().putBoolean("saveLogs", value).apply()
 
-    var opacityIndex: Int
-        get() = sp.getInt("opacityIndex", 1)
-        set(value) = sp.edit().putInt("opacityIndex", value).apply()
+    /**
+     * 背景选项（透明 / 浅 / 中 / 深）。旧版本存的 opacityIndex 没有“透明”，
+     * 下标要加 1 才对得上。
+     */
+    var backgroundIndex: Int
+        get() {
+            val index = if (sp.contains("backgroundIndex")) {
+                sp.getInt("backgroundIndex", 2)
+            } else {
+                sp.getInt("opacityIndex", 1) + 1
+            }
+            return index.coerceIn(BACKGROUNDS.indices)
+        }
+        set(value) = sp.edit().putInt("backgroundIndex", value).apply()
+
+    var textColorIndex: Int
+        get() = sp.getInt("textColorIndex", 0).coerceIn(TEXT_COLORS.indices)
+        set(value) = sp.edit().putInt("textColorIndex", value).apply()
 
     var showOriginal: Boolean
         get() = sp.getBoolean("showOriginal", true)
@@ -56,8 +89,26 @@ class Prefs(context: Context) {
             .apply()
     }
 
+    /** 当前服务商用的 Key。 */
+    val activeKey: String
+        get() = if (provider == PROVIDER_QWEN) qwenKey else apiKey
+
+    val providerLabel: String
+        get() = PROVIDER_LABELS[provider]
+
+    val qwenModel: String
+        get() = QWEN_MODELS[qwenModelIndex]
+
+    val qwenRegionLabel: String
+        get() = QWEN_REGION_LABELS[qwenRegionIndex]
+
+    /** Gemini 用的目标语言代码。 */
     val langCode: String
         get() = LANG_CODES[langIndex.coerceIn(LANG_CODES.indices)]
+
+    /** Qwen 用的目标语言代码（Qwen 没有单独的繁体中文代码）。 */
+    val qwenLangCode: String
+        get() = QWEN_LANG_CODES[langIndex.coerceIn(QWEN_LANG_CODES.indices)]
 
     val langLabel: String
         get() = LANG_LABELS[langIndex.coerceIn(LANG_LABELS.indices)]
@@ -65,16 +116,41 @@ class Prefs(context: Context) {
     val textSizeSp: Float
         get() = SIZES[sizeIndex.coerceIn(SIZES.indices)]
 
-    /** 字幕条背景的不透明度（0–255）。 */
+    /** 字幕条背景的不透明度（0–255，0 为完全透明）。 */
     val backgroundAlpha: Int
-        get() = OPACITIES[opacityIndex.coerceIn(OPACITIES.indices)]
+        get() = BACKGROUNDS[backgroundIndex]
+
+    /** 译文颜色（ARGB）。 */
+    val textColor: Int
+        get() = TEXT_COLORS[textColorIndex]
 
     companion object {
-        val OPACITY_LABELS = arrayOf("浅", "中", "深")
-        val OPACITIES = intArrayOf(0x66, 0xB3, 0xE6)
+        const val PROVIDER_GEMINI = 0
+        const val PROVIDER_QWEN = 1
+        val PROVIDER_LABELS = arrayOf("Google Gemini", "阿里 通义千问 Qwen")
+
+        val QWEN_REGION_LABELS = arrayOf("中国大陆（北京）", "国际（新加坡）")
+        val QWEN_MODEL_LABELS = arrayOf("Qwen3.8（最新）", "Qwen3.5")
+        val QWEN_MODELS = arrayOf(
+            "qwen3.8-livetranslate-flash-realtime",
+            "qwen3.5-livetranslate-flash-realtime",
+        )
+
+        val BACKGROUND_LABELS = arrayOf("透明", "浅", "中", "深")
+        val BACKGROUNDS = intArrayOf(0x00, 0x66, 0xB3, 0xE6)
+
+        val TEXT_COLOR_LABELS = arrayOf("白色", "黄色", "青色", "绿色", "粉色")
+        val TEXT_COLORS = intArrayOf(
+            0xFFFFFFFF.toInt(),
+            0xFFFFE14D.toInt(),
+            0xFF7FE7FF.toInt(),
+            0xFF9CF59C.toInt(),
+            0xFFFFADD2.toInt(),
+        )
 
         val LANG_LABELS = arrayOf("简体中文", "繁體中文", "English", "Dansk")
         val LANG_CODES = arrayOf("zh-Hans", "zh-Hant", "en", "da")
+        val QWEN_LANG_CODES = arrayOf("zh", "zh", "en", "da")
 
         val SIZE_LABELS = arrayOf("小", "中", "大", "特大")
         val SIZES = floatArrayOf(15f, 18f, 22f, 26f)

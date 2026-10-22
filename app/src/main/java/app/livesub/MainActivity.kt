@@ -18,6 +18,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.text.InputType
 import android.view.View
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
@@ -33,6 +34,13 @@ class MainActivity : Activity() {
     private lateinit var langSpinner: Spinner
     private lateinit var sizeSpinner: Spinner
     private lateinit var opacitySpinner: Spinner
+    private lateinit var colorSpinner: Spinner
+    private lateinit var providerSpinner: Spinner
+    private lateinit var regionSpinner: Spinner
+    private lateinit var modelSpinner: Spinner
+    private lateinit var qwenOptions: View
+    private lateinit var keyLabel: TextView
+    private lateinit var providerHint: TextView
     private lateinit var originalSwitch: Switch
     private lateinit var logSwitch: Switch
     private lateinit var toggleBtn: Button
@@ -42,6 +50,8 @@ class MainActivity : Activity() {
     private lateinit var helpToggle: TextView
     private var overlayCheckSkipped = false
     private var keyVisible = false
+    /** 输入框里现在显示的是哪个服务商的 Key。 */
+    private var shownProvider = Prefs.PROVIDER_GEMINI
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,6 +62,13 @@ class MainActivity : Activity() {
         langSpinner = findViewById(R.id.targetLang)
         sizeSpinner = findViewById(R.id.textSize)
         opacitySpinner = findViewById(R.id.opacity)
+        colorSpinner = findViewById(R.id.textColor)
+        providerSpinner = findViewById(R.id.provider)
+        regionSpinner = findViewById(R.id.qwenRegion)
+        modelSpinner = findViewById(R.id.qwenModel)
+        qwenOptions = findViewById(R.id.qwenOptions)
+        keyLabel = findViewById(R.id.keyLabel)
+        providerHint = findViewById(R.id.providerHint)
         originalSwitch = findViewById(R.id.showOriginal)
         logSwitch = findViewById(R.id.saveLogs)
         toggleBtn = findViewById(R.id.toggleBtn)
@@ -62,19 +79,42 @@ class MainActivity : Activity() {
 
         langSpinner.adapter = adapter(Prefs.LANG_LABELS)
         sizeSpinner.adapter = adapter(Prefs.SIZE_LABELS)
-        opacitySpinner.adapter = adapter(Prefs.OPACITY_LABELS)
+        opacitySpinner.adapter = adapter(Prefs.BACKGROUND_LABELS)
+        colorSpinner.adapter = adapter(Prefs.TEXT_COLOR_LABELS)
+        providerSpinner.adapter = adapter(Prefs.PROVIDER_LABELS)
+        regionSpinner.adapter = adapter(Prefs.QWEN_REGION_LABELS)
+        modelSpinner.adapter = adapter(Prefs.QWEN_MODEL_LABELS)
 
         val prefs = Prefs(this)
-        keyEdit.setText(prefs.apiKey)
+        shownProvider = prefs.provider
+        keyEdit.setText(prefs.activeKey)
+        providerSpinner.setSelection(prefs.provider)
+        regionSpinner.setSelection(prefs.qwenRegionIndex)
+        modelSpinner.setSelection(prefs.qwenModelIndex)
+        applyProviderUi(prefs.provider)
+        providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                switchProvider(position)
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
         langSpinner.setSelection(prefs.langIndex.coerceIn(Prefs.LANG_CODES.indices))
         sizeSpinner.setSelection(prefs.sizeIndex.coerceIn(Prefs.SIZES.indices))
-        opacitySpinner.setSelection(prefs.opacityIndex.coerceIn(Prefs.OPACITIES.indices))
+        opacitySpinner.setSelection(prefs.backgroundIndex)
+        colorSpinner.setSelection(prefs.textColorIndex)
         originalSwitch.isChecked = prefs.showOriginal
         logSwitch.isChecked = prefs.saveLogs
 
         showKey.setOnClickListener { toggleKeyVisible() }
         findViewById<TextView>(R.id.getKey).setOnClickListener {
-            openUrl("https://aistudio.google.com/apikey")
+            openUrl(
+                when {
+                    shownProvider != Prefs.PROVIDER_QWEN -> "https://aistudio.google.com/apikey"
+                    regionSpinner.selectedItemPosition == 0 -> "https://bailian.console.aliyun.com/"
+                    else -> "https://modelstudio.console.alibabacloud.com/"
+                }
+            )
         }
         toggleBtn.setOnClickListener {
             if (CaptureService.running) {
@@ -113,6 +153,31 @@ class MainActivity : Activity() {
         super.onPause()
         CaptureService.stateListener = null
         savePrefs()
+    }
+
+    /** 换服务商：先把输入框里的 Key 存到原来的服务商名下，再显示新服务商的 Key。 */
+    private fun switchProvider(provider: Int) {
+        if (provider == shownProvider) return
+        storeShownKey()
+        shownProvider = provider
+        val prefs = Prefs(this)
+        prefs.provider = provider
+        keyEdit.setText(prefs.activeKey)
+        applyProviderUi(provider)
+    }
+
+    private fun storeShownKey() {
+        val prefs = Prefs(this)
+        val key = keyEdit.text.toString().trim()
+        if (shownProvider == Prefs.PROVIDER_QWEN) prefs.qwenKey = key else prefs.apiKey = key
+    }
+
+    private fun applyProviderUi(provider: Int) {
+        val qwen = provider == Prefs.PROVIDER_QWEN
+        qwenOptions.visibility = if (qwen) View.VISIBLE else View.GONE
+        keyLabel.text = if (qwen) "通义千问 API Key（阿里云百炼）" else "Gemini API Key"
+        keyEdit.hint = if (qwen) "粘贴以 sk- 开头的 Key" else "粘贴以 AIza 开头的 Key"
+        providerHint.setText(if (qwen) R.string.hint_qwen else R.string.hint_standard)
     }
 
     private fun adapter(items: Array<String>) =
@@ -159,11 +224,15 @@ class MainActivity : Activity() {
     }
 
     private fun savePrefs() {
+        storeShownKey()
         val prefs = Prefs(this)
-        prefs.apiKey = keyEdit.text.toString().trim()
+        prefs.provider = shownProvider
+        prefs.qwenRegionIndex = regionSpinner.selectedItemPosition
+        prefs.qwenModelIndex = modelSpinner.selectedItemPosition
         prefs.langIndex = langSpinner.selectedItemPosition
         prefs.sizeIndex = sizeSpinner.selectedItemPosition
-        prefs.opacityIndex = opacitySpinner.selectedItemPosition
+        prefs.backgroundIndex = opacitySpinner.selectedItemPosition
+        prefs.textColorIndex = colorSpinner.selectedItemPosition
         prefs.showOriginal = originalSwitch.isChecked
         prefs.saveLogs = logSwitch.isChecked
     }
@@ -204,8 +273,10 @@ class MainActivity : Activity() {
 
     private fun onStartClicked() {
         savePrefs()
-        if (Prefs(this).apiKey.isEmpty()) {
-            toast("请先填写 Gemini API Key")
+        if (Prefs(this).activeKey.isEmpty()) {
+            toast(
+                if (shownProvider == Prefs.PROVIDER_QWEN) "请先填写通义千问 API Key" else "请先填写 Gemini API Key"
+            )
             keyEdit.requestFocus()
             return
         }

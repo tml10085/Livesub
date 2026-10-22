@@ -61,12 +61,65 @@
             android:textSize="17sp"
             android:textStyle="bold" />
 
-        <!-- API Key -->
+        <!-- 翻译服务和 API Key -->
         <LinearLayout style="@style/Card">
 
             <TextView
                 style="@style/CardTitle"
-                android:text="GEMINI API KEY" />
+                android:text="翻译服务" />
+
+            <LinearLayout style="@style/Row">
+
+                <TextView
+                    style="@style/RowLabel"
+                    android:text="服务商" />
+
+                <Spinner
+                    android:id="@+id/provider"
+                    style="@style/RowSpinner" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/qwenOptions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout style="@style/Row">
+
+                    <TextView
+                        style="@style/RowLabel"
+                        android:text="地域" />
+
+                    <Spinner
+                        android:id="@+id/qwenRegion"
+                        style="@style/RowSpinner" />
+                </LinearLayout>
+
+                <LinearLayout style="@style/Row">
+
+                    <TextView
+                        style="@style/RowLabel"
+                        android:text="模型" />
+
+                    <Spinner
+                        android:id="@+id/qwenModel"
+                        style="@style/RowSpinner" />
+                </LinearLayout>
+
+                <TextView
+                    style="@style/Hint"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/hint_qwen_options" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/keyLabel"
+                style="@style/Hint"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="4dp"
+                android:text="Gemini API Key" />
 
             <EditText
                 android:id="@+id/apiKey"
@@ -128,6 +181,7 @@
             </LinearLayout>
 
             <TextView
+                android:id="@+id/providerHint"
                 style="@style/Hint"
                 android:layout_marginTop="4dp"
                 android:text="@string/hint_standard" />
@@ -159,6 +213,17 @@
 
                 <Spinner
                     android:id="@+id/opacity"
+                    style="@style/RowSpinner" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/Row">
+
+                <TextView
+                    style="@style/RowLabel"
+                    android:text="文字颜色" />
+
+                <Spinner
+                    android:id="@+id/textColor"
                     style="@style/RowSpinner" />
             </LinearLayout>
 

@@ -1,6 +1,11 @@
 # Livesub（实时字幕翻译）
 
-一个很小的安卓 App：捕获手机里正在播放的视频/直播声音，实时发给 Google Gemini Live Translate（`gemini-3.5-live-translate-preview`），把译文显示成浮在屏幕上的字幕。源语言自动识别（韩语、日语、英语等 70 多种），默认翻译成简体中文。
+一个很小的安卓 App：捕获手机里正在播放的视频/直播声音，实时发给同声传译模型，把译文显示成浮在屏幕上的字幕。源语言自动识别，默认翻译成简体中文。
+
+可选两个翻译服务（各自保存 Key）：
+
+- **Google Gemini**：Live Translate（`gemini-3.5-live-translate-preview`），70 多种语言。
+- **阿里 通义千问 Qwen**：实时音视频翻译（`qwen3.8-livetranslate-flash-realtime` 或 `qwen3.5-livetranslate-flash-realtime`），60 种语言。地域可选中国大陆（北京）或国际（新加坡），Key 要和地域对应。只请求文字输出，不回传译文语音。
 
 ## 运行日志
 
@@ -13,8 +18,8 @@
 
 ## 使用
 
-1. 在 [Google AI Studio](https://aistudio.google.com/apikey) 申请 Gemini API Key。
-2. 打开 App，粘贴 Key，选目标语言和字号。
+1. 申请 API Key：Gemini 在 [Google AI Studio](https://aistudio.google.com/apikey)；通义千问在 [阿里云百炼](https://bailian.console.aliyun.com/)（北京）或 [Model Studio 国际站](https://modelstudio.console.alibabacloud.com/)（新加坡）。
+2. 打开 App，选服务商，粘贴 Key，选目标语言、字号、背景（可完全透明）和文字颜色。
 3. 点「开始翻译」，依次允许：悬浮窗、录音、通知、录屏（选「整个屏幕」）。
 4. 切到视频 App 播放。拖动字幕条可移动位置，拖动右下角 ◢ 可调整大小，点 ✕ 或通知栏「停止」结束。
 
@@ -24,8 +29,8 @@
 
 - 需要 Android 10 及以上。
 - 有版权保护（DRM）的视频，以及主动禁止录音的 App，抓不到声音。
-- 翻译期间视频声音会实时发送给 Google；API Key 明文保存在手机本地。
-- 流量较大：上传音频约 40 KB/秒，服务器还会回传译文语音（App 不播放，但接口目前只能这样设置）约 60 KB/秒，合计每小时大约几百 MB，建议连 Wi-Fi 使用。
+- 翻译期间视频声音会实时发送给所选服务（Google 或阿里云）；API Key 明文保存在手机本地。
+- 流量较大：上传音频约 40 KB/秒；用 Gemini 时服务器还会回传译文语音（App 不播放，但接口目前只能这样设置）约 60 KB/秒，合计每小时大约几百 MB，建议连 Wi-Fi 使用。
 - Gemini Live Translate 目前是预览版，接口和额度可能变化。
 - 项目开通了预付费计费时，余额用完所有 Key 都会停用（App 会提示）；想用免费额度，请用没有绑定计费的项目的 Key。
 
@@ -34,8 +39,10 @@
 | 文件 | 作用 |
 | --- | --- |
 | `MainActivity.kt` | 设置界面、申请权限、发起录屏授权 |
-| `CaptureService.kt` | 前台服务：捕获系统声音，降采样到 16 kHz，送给 Gemini |
-| `GeminiLiveClient.kt` | WebSocket 同传连接、断线重连、约 9 分钟自动换连接、错误提示 |
+| `CaptureService.kt` | 前台服务：捕获系统声音，降采样到 16 kHz，送给所选翻译服务 |
+| `Translator.kt` | 翻译服务的共同接口 |
+| `GeminiLiveClient.kt` | Gemini 同传连接、断线重连、约 9 分钟自动换连接、错误提示 |
+| `QwenLiveClient.kt` | 通义千问实时翻译连接、断线重连、错误提示 |
 | `LogStore.kt` | 运行日志（后台写入、隐去 API Key、只留最近 10 个） |
 | `SubtitleOverlay.kt` | 悬浮字幕条 |
 | `LineBuffer.kt` | 把逐字返回的文字拼成句子 |

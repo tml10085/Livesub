@@ -25,15 +25,8 @@ class GeminiLiveClient(
     private val apiKey: String,
     /** 目标语言代码，例如 zh-Hans。 */
     private val targetLang: String,
-    private val listener: Listener,
-) {
-    interface Listener {
-        fun onStatus(text: String)
-        fun onInput(text: String)
-        fun onOutput(text: String)
-        fun onTurnComplete()
-        fun onFatal(message: String)
-    }
+    private val listener: Translator.Listener,
+) : Translator {
 
     private val http = OkHttpClient.Builder()
         .pingInterval(20, TimeUnit.SECONDS)
@@ -58,7 +51,7 @@ class GeminiLiveClient(
     @Volatile private var setupLayout = 0
     private var triedOtherLayout = false
 
-    fun start() {
+    override fun start() {
         stopped = false
         connect()
     }
@@ -178,8 +171,7 @@ class GeminiLiveClient(
         }
     }
 
-    /** 由录音线程调用，pcm 为 100 ms 的 16 kHz 单声道小端 PCM。 */
-    fun sendAudio(pcm: ByteArray) {
+    override fun sendAudio(pcm: ByteArray) {
         val socket = ws ?: return
         if (!ready || stopped) return
         if (SystemClock.elapsedRealtime() - connectedAt > ROTATE_AFTER_MS) {
@@ -290,7 +282,7 @@ class GeminiLiveClient(
         }
     }
 
-    fun stop() {
+    override fun stop() {
         stopped = true
         synchronized(this) {
             generation++

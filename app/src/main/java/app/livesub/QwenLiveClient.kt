@@ -1,0 +1,404 @@
+package app.livesub
+
+import android.util.Base64
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * 连接阿里云百炼的 Qwen 实时音视频翻译（qwen3.x-livetranslate-flash-realtime）。
+ * 文档：help.aliyun.com/zh/model-studio/qwen3-5-livetranslate-flash-realtime
+ *
+ * 流程：连上 → 收到 session.created → 发 session.update（只要文字输出）→
+ * 收到 session.updated 后开始发音频（input_audio_buffer.append，16 kHz PCM，Base64）。
+ *
+ * 两代模型返回文字的事件不同，这里都处理：
+ * - qwen3.8：…input_audio_transcription.delta / response.text.delta，delta 是新增的一段。
+ * - qwen3.5：…input_audio_transcription.text / response.text.text，text 是确认的文字，
+ *   stash 是还可能被改的临时文字。
+ * 最后都会有 completed / done 事件给出整句。
+ *
+ * 用的是旧的共享域名（dashscope / dashscope-intl），这样只需要 API Key，不需要业务空间 ID。
+ * 官方说明这两个域名仍可正常使用。
+ */
+class QwenLiveClient(
+    private val apiKey: String,
+    private val model: String,
+    /** 0 = 北京，1 = 新加坡。 */
+    private val regionIndex: Int,
+    /** 目标语言代码，例如 zh。 */
+    private val targetLang: String,
+    private val listener: Translator.Listener,
+) : Translator {
+
+    private val http = OkHttpClient.Builder()
+        .pingInterval(20, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+    private val scheduler = Executors.newSingleThreadScheduledExecutor()
+
+    @Volatile private var ws: WebSocket? = null
+    @Volatile private var ready = false
+    @Volatile private var stopped = false
+    @Volatile private var generation = 0
+    @Volatile private var connectedAt = 0L
+    @Volatile private var failures = 0
+    /** 最近一次 error 事件的内容，连接断开时用来说明原因。 */
+    @Volatile private var lastError: String? = null
+
+    /** 每句话已经交给界面的文字（key：in:/out: + item_id），用来从累计文字里算出新增部分。 */
+    private val emitted = HashMap<String, String>()
+
+    private val isNewGen: Boolean = model.startsWith("qwen3.8")
+
+    override fun start() {
+        stopped = false
+        connect()
+    }
+
+    @Synchronized
+    private fun connect() {
+        if (stopped) return
+        ready = false
+        connectedAt = 0L
+        lastError = null
+        synchronized(emitted) { emitted.clear() }
+        val myGen = ++generation
+        val url = HOSTS[regionIndex.coerceIn(HOSTS.indices)] + "/api-ws/v1/realtime?model=" + model
+        log("连接 #$myGen 开始（$url）")
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $apiKey")
+            .build()
+        ws = http.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (myGen != generation) return
+                log("连接 #$myGen 已打开，等待 session.created")
+                listener.onStatus("已连接，正在初始化…")
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handle(myGen, webSocket, text)
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                handle(myGen, webSocket, bytes.utf8())
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                log("连接 #$myGen 被服务器关闭：code=$code reason=$reason")
+                webSocket.close(1000, null)
+                onDisconnected(myGen, code, reason)
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                // 握手失败时服务器通常在正文里写了原因（例如 Key 无效）
+                val body = try {
+                    response?.body?.string()?.take(500)
+                } catch (e: Exception) {
+                    null
+                }
+                log(
+                    "连接 #$myGen 失败：${t.javaClass.simpleName}: ${t.message} · " +
+                        "HTTP ${response?.code} ${body.orEmpty()}"
+                )
+                val reason = listOfNotNull(
+                    body?.let { extractMessage(it) },
+                    response?.message?.takeIf { it.isNotBlank() },
+                    t.message,
+                ).firstOrNull() ?: t.javaClass.simpleName
+                onDisconnected(myGen, response?.code ?: -1, reason)
+            }
+        })
+        schedule(SETUP_TIMEOUT_MS) {
+            if (myGen == generation && !ready && !stopped) {
+                log("连接 #$myGen 初始化超时（${SETUP_TIMEOUT_MS / 1000} 秒没收到 session.updated）")
+                ws?.cancel()
+                onDisconnected(myGen, -1, lastError ?: "初始化超时")
+            }
+        }
+    }
+
+    private fun sessionUpdate(): String {
+        val session = JSONObject()
+            .put("translation", JSONObject().put("language", targetLang))
+        if (isNewGen) {
+            // qwen3.8：原文识别默认开启；自动识别源语言
+            session.put("output_modalities", JSONArray().put("text"))
+        } else {
+            // qwen3.5：要显式打开原文识别；不指定 language 时自动识别源语言
+            session.put("modalities", JSONArray().put("text"))
+            session.put("input_audio_format", "pcm")
+            session.put("sample_rate", 16000)
+            session.put(
+                "input_audio_transcription",
+                JSONObject().put("model", "qwen3-asr-flash-realtime")
+            )
+        }
+        return JSONObject()
+            .put("type", "session.update")
+            .put("session", session)
+            .toString()
+    }
+
+    private fun handle(gen: Int, socket: WebSocket, raw: String) {
+        if (gen != generation) return
+        val msg = try {
+            JSONObject(raw)
+        } catch (e: Exception) {
+            return
+        }
+        val type = msg.optString("type")
+        if (type !in QUIET_TYPES) log("#$gen 收到 $type：${LogStore.clip(raw, 300)}")
+
+        when (type) {
+            "session.created" -> {
+                val update = sessionUpdate()
+                log("#$gen 发送设置：$update")
+                socket.send(update)
+            }
+            "session.updated" -> {
+                ready = true
+                connectedAt = System.currentTimeMillis()
+                listener.onStatus("● 正在聆听（自动识别语言）")
+            }
+
+            // ---- 原文 ----
+            "conversation.item.input_audio_transcription.delta" ->
+                appendDelta("in:" + msg.optString("item_id"), msg.optString("delta"), input = true)
+            "conversation.item.input_audio_transcription.text" ->
+                confirmed(
+                    "in:" + msg.optString("item_id"),
+                    msg.optString("text"), msg.optString("stash"), input = true
+                )
+            "conversation.item.input_audio_transcription.completed" ->
+                finished("in:" + msg.optString("item_id"), msg.optString("transcript"), input = true)
+            "conversation.item.input_audio_transcription.failed" ->
+                log("#$gen 原文识别失败：${LogStore.clip(raw, 300)}")
+
+            // ---- 译文 ----
+            "response.text.delta", "response.audio_transcript.delta" ->
+                appendDelta("out:" + msg.optString("item_id"), msg.optString("delta"), input = false)
+            "response.text.text", "response.audio_transcript.text" ->
+                confirmed(
+                    "out:" + msg.optString("item_id"),
+                    msg.optString("text"), msg.optString("stash"), input = false
+                )
+            "response.text.done" ->
+                finished("out:" + msg.optString("item_id"), msg.optString("text"), input = false)
+            "response.audio_transcript.done" ->
+                finished("out:" + msg.optString("item_id"), msg.optString("transcript"), input = false)
+            "response.done" -> {
+                val response = msg.optJSONObject("response")
+                val status = response?.optString("status").orEmpty()
+                log("#$gen 一句结束（$status）用量：${response?.optJSONObject("usage") ?: "无"}")
+                failures = 0
+                listener.onTurnComplete()
+            }
+
+            "error" -> {
+                val err = msg.optJSONObject("error")
+                val code = err?.optString("code").orEmpty()
+                val message = err?.optString("message").orEmpty()
+                val text = listOf(code, message).filter { it.isNotBlank() }.joinToString("：")
+                lastError = text
+                if (isFatal(-1, text)) {
+                    synchronized(this) {
+                        if (gen != generation || stopped) return
+                        stopped = true
+                        generation++
+                    }
+                    log("出现无法重试的错误，停止：$text")
+                    socket.close(1000, null)
+                    listener.onFatal(friendlyError(-1, text))
+                } else {
+                    listener.onStatus("服务器提示：$text")
+                }
+            }
+        }
+    }
+
+    // ---- 文字拼接 ----
+
+    /** delta 事件：直接是新增的一段。 */
+    private fun appendDelta(key: String, delta: String, input: Boolean) {
+        if (delta.isEmpty()) return
+        synchronized(emitted) {
+            emitted[key] = emitted[key].orEmpty() + delta
+            trimEmitted()
+        }
+        emit(delta, input)
+    }
+
+    /**
+     * text + stash 事件。文档对 text 是“累计的已确认文字”还是“新增一段”说得不一致，
+     * 所以两种都兼容：text 以已经显示过的文字开头 → 只取后面多出来的；否则当作新增一段。
+     */
+    private fun confirmed(key: String, text: String, stash: String, input: Boolean) {
+        var added = ""
+        if (text.isNotEmpty()) {
+            synchronized(emitted) {
+                val before = emitted[key].orEmpty()
+                added = when {
+                    before.isNotEmpty() && text.startsWith(before) -> text.substring(before.length)
+                    else -> text
+                }
+                if (added.isNotEmpty()) emitted[key] = before + added
+                trimEmitted()
+            }
+        }
+        if (added.isNotEmpty()) emit(added, input)
+        if (input) listener.onInputPreview(stash) else listener.onOutputPreview(stash)
+    }
+
+    /** 整句结束：如果整句比已显示的多出一截（例如最后的标点），补上。 */
+    private fun finished(key: String, full: String, input: Boolean) {
+        var added = ""
+        synchronized(emitted) {
+            val before = emitted.remove(key).orEmpty()
+            if (full.startsWith(before)) added = full.substring(before.length)
+        }
+        if (added.isNotEmpty()) emit(added, input)
+        if (input) listener.onInputPreview("") else listener.onOutputPreview("")
+    }
+
+    private fun emit(text: String, input: Boolean) {
+        if (input) {
+            log("原文：${LogStore.clip(text)}")
+            listener.onInput(text)
+        } else {
+            log("译文：${LogStore.clip(text)}")
+            listener.onOutput(text)
+        }
+    }
+
+    /** 正常情况下每句结束都会删掉；防止漏掉 done 事件时越积越多。 */
+    private fun trimEmitted() {
+        if (emitted.size > 64) emitted.clear()
+    }
+
+    override fun sendAudio(pcm: ByteArray) {
+        val socket = ws ?: return
+        if (!ready || stopped) return
+        val b64 = Base64.encodeToString(pcm, Base64.NO_WRAP)
+        socket.send("{\"type\":\"input_audio_buffer.append\",\"audio\":\"$b64\"}")
+    }
+
+    @Synchronized
+    private fun onDisconnected(gen: Int, code: Int, reason: String) {
+        if (gen != generation || stopped) return
+        generation++
+        ready = false
+        val why = reason.ifBlank { lastError ?: "code $code" }
+        val lived = if (connectedAt > 0) System.currentTimeMillis() - connectedAt else 0L
+        failures = if (lived > 30_000) 0 else failures + 1
+        if (isFatal(code, why) || failures >= MAX_FAILURES) {
+            stopped = true
+            log("放弃重连（连续失败 $failures 次，code=$code，$why）")
+            listener.onFatal(friendlyError(code, why))
+            return
+        }
+        listener.onStatus("重新连接中…（$why）")
+        val delay = if (failures <= 1) 500L else minOf(15_000L, 1000L shl failures)
+        log("断开（code=$code，$why），$delay 毫秒后重连，连续失败 $failures 次")
+        schedule(delay) { connect() }
+    }
+
+    /** 从服务器返回的 JSON 正文里取出错误说明。 */
+    private fun extractMessage(body: String): String? = try {
+        val json = JSONObject(body)
+        val err = json.optJSONObject("error")
+        listOf(
+            err?.optString("code") ?: json.optString("code"),
+            err?.optString("message") ?: json.optString("message"),
+        ).filter { it.isNotBlank() }.joinToString("：").ifBlank { null }
+    } catch (e: Exception) {
+        body.trim().takeIf { it.isNotEmpty() }?.take(200)
+    }
+
+    private fun isFatal(code: Int, reason: String): Boolean {
+        val r = reason.lowercase()
+        return code == 400 || code == 401 || code == 403 || code == 404 ||
+            r.contains("invalidapikey") || r.contains("invalid api") || r.contains("api key") ||
+            r.contains("api-key") || r.contains("arrearage") || r.contains("accessdenied") ||
+            r.contains("access denied") || r.contains("model_not_found") ||
+            r.contains("modelnotfound") || r.contains("model not found") ||
+            r.contains("not exist") || r.contains("invalid_value") || r.contains("invalidparameter")
+    }
+
+    private fun friendlyError(code: Int, reason: String): String {
+        val r = reason.lowercase()
+        return when {
+            r.contains("arrearage") ->
+                "阿里云账户欠费或免费额度已用完，请到百炼控制台查看。"
+            code == 401 || r.contains("invalidapikey") || r.contains("invalid api") ||
+                r.contains("api key") || r.contains("api-key") ->
+                "通义千问 API Key 无效，或与所选地域不符（北京和新加坡的 Key 不通用）。"
+            code == 403 || r.contains("accessdenied") || r.contains("access denied") ->
+                "这个 Key 没有使用 $model 的权限（可能该地域不提供这个模型，可以换模型或地域试试）：$reason"
+            code == 404 || r.contains("model_not_found") || r.contains("modelnotfound") ||
+                r.contains("model not found") || r.contains("not exist") ->
+                "所选地域找不到模型 $model，可以换另一个 Qwen 模型或地域试试：$reason"
+            code == 429 || r.contains("throttl") || r.contains("rate limit") ->
+                "请求过于频繁或超出限额，请稍后再试。"
+            r.contains("invalid_value") || r.contains("invalidparameter") ->
+                "服务器不接受当前设置（$model），可以换另一个 Qwen 模型试试：$reason"
+            else -> "通义千问连接失败：$reason"
+        }
+    }
+
+    private fun log(message: String) {
+        LogStore.log("Qwen", message)
+    }
+
+    private fun schedule(delayMs: Long, block: () -> Unit) {
+        try {
+            scheduler.schedule(Runnable { block() }, delayMs, TimeUnit.MILLISECONDS)
+        } catch (e: Exception) {
+            // 已经停止
+        }
+    }
+
+    override fun stop() {
+        stopped = true
+        synchronized(this) { generation++ }
+        ws?.let {
+            // 礼貌地结束会话；不等回复直接关
+            it.send("{\"type\":\"session.finish\"}")
+            it.close(1000, "stop")
+        }
+        ws = null
+        scheduler.shutdownNow()
+        http.dispatcher.executorService.shutdown()
+    }
+
+    companion object {
+        private val HOSTS = arrayOf(
+            "wss://dashscope.aliyuncs.com",
+            "wss://dashscope-intl.aliyuncs.com",
+        )
+        private const val SETUP_TIMEOUT_MS = 15_000L
+        private const val MAX_FAILURES = 6
+
+        /** 内容事件另外按“原文/译文”记录；这些不用再记原始消息。 */
+        private val QUIET_TYPES = setOf(
+            "conversation.item.input_audio_transcription.delta",
+            "conversation.item.input_audio_transcription.text",
+            "conversation.item.input_audio_transcription.completed",
+            "response.text.delta", "response.text.text",
+            "response.audio_transcript.delta", "response.audio_transcript.text",
+            "response.audio.delta", "response.audio.done",
+            "response.created", "response.output_item.added", "response.output_item.done",
+            "response.content_part.added", "response.content_part.done",
+            "conversation.item.created", "response.done",
+            "input_audio_buffer.speech_started", "input_audio_buffer.speech_stopped",
+        )
+    }
+}

@@ -23,16 +23,16 @@ import android.os.Looper
 import android.widget.Toast
 
 /**
- * 前台服务：捕获其他 App 播放的声音 → 发给 Gemini → 把译文显示在悬浮字幕上。
+ * 前台服务：捕获其他 App 播放的声音 → 发给翻译服务（Gemini / Qwen）→ 把译文显示在悬浮字幕上。
  */
-class CaptureService : Service(), GeminiLiveClient.Listener {
+class CaptureService : Service(), Translator.Listener {
 
     private val main = Handler(Looper.getMainLooper())
     private var projection: MediaProjection? = null
     private var record: AudioRecord? = null
     private var captureThread: Thread? = null
     @Volatile private var capturing = false
-    @Volatile private var gemini: GeminiLiveClient? = null
+    @Volatile private var translator: Translator? = null
     private var overlay: SubtitleOverlay? = null
     private val translated = LineBuffer()
     private val source = LineBuffer()
@@ -62,12 +62,20 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
         }
 
         val prefs = Prefs(this)
+        val qwen = prefs.provider == Prefs.PROVIDER_QWEN
         LogStore.startSession(
-            this, prefs.saveLogs, prefs.apiKey,
+            this, prefs.saveLogs, prefs.activeKey,
             listOf(
-                "模型：${GeminiLiveClient.MODEL}（源语言自动识别）",
-                "目标语言：${prefs.langLabel} (${prefs.langCode})",
-                "字号 ${prefs.textSizeSp}sp · 背景不透明度 ${prefs.backgroundAlpha} · 显示原文 ${prefs.showOriginal}",
+                (
+                    if (qwen) {
+                        "服务：通义千问 · 模型：${prefs.qwenModel} · 地域：${prefs.qwenRegionLabel}"
+                    } else {
+                        "服务：Gemini · 模型：${GeminiLiveClient.MODEL}"
+                    }
+                ) + "（源语言自动识别）",
+                "目标语言：${prefs.langLabel} (${if (qwen) prefs.qwenLangCode else prefs.langCode})",
+                "字号 ${prefs.textSizeSp}sp · 背景不透明度 ${prefs.backgroundAlpha} · " +
+                    "文字颜色 ${Prefs.TEXT_COLOR_LABELS[prefs.textColorIndex]} · 显示原文 ${prefs.showOriginal}",
             )
         )
         try {
@@ -93,10 +101,16 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
                             "（小米：应用设置 → 权限管理 → 其他权限 → 显示悬浮窗）"
                     )
                 }
-                it.setStatus("正在连接 Gemini…")
+                it.setStatus(if (qwen) "正在连接通义千问…" else "正在连接 Gemini…")
             }
-            gemini = GeminiLiveClient(prefs.apiKey, prefs.langCode, this)
-            gemini?.start()
+            translator = if (qwen) {
+                QwenLiveClient(
+                    prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode, this
+                )
+            } else {
+                GeminiLiveClient(prefs.apiKey, prefs.langCode, this)
+            }
+            translator?.start()
             startCapture(proj)
             running = true
             lastError = null
@@ -242,7 +256,7 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
                 statSumRms = 0.0
                 statPeak = 0
             }
-            gemini?.sendAudio(bytes)
+            translator?.sendAudio(bytes)
         }
     }
 
@@ -262,7 +276,7 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
         }
     }
 
-    // ---- Gemini 回调（在网络线程上，转到主线程更新界面）----
+    // ---- 翻译服务回调（在网络线程上，转到主线程更新界面）----
 
     override fun onStatus(text: String) {
         main.post { overlay?.setStatus(text) }
@@ -278,6 +292,20 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
     override fun onOutput(text: String) {
         main.post {
             translated.add(text)
+            overlay?.setTranslation(translated.previous, translated.currentText)
+        }
+    }
+
+    override fun onInputPreview(text: String) {
+        main.post {
+            source.setPreview(text)
+            overlay?.setOriginal(source.latest(60))
+        }
+    }
+
+    override fun onOutputPreview(text: String) {
+        main.post {
+            translated.setPreview(text)
             overlay?.setTranslation(translated.previous, translated.currentText)
         }
     }
@@ -316,8 +344,8 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
         record?.release()
         record = null
 
-        gemini?.stop()
-        gemini = null
+        translator?.stop()
+        translator = null
 
         overlay?.hide()
         overlay = null
