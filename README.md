@@ -20,7 +20,7 @@
 
 1. 申请 API Key：Gemini 在 [Google AI Studio](https://aistudio.google.com/apikey)；通义千问在 [阿里云百炼](https://bailian.console.aliyun.com/)（北京）或 [Model Studio 国际站](https://modelstudio.console.alibabacloud.com/)（新加坡）。
 2. 打开 App，选服务商，粘贴 Key，选目标语言、字号、背景（可完全透明）和文字颜色。
-3. 点「开始翻译」，依次允许：悬浮窗、录音、通知、录屏（选「整个屏幕」）。
+3. 点「开始翻译」，依次允许：悬浮窗、录音、通知、录屏（「共享整个屏幕」或「共享一个应用」都可以；只共享一个应用时，换别的 App 可能要重新开始）。
 4. 切到视频 App 播放。拖动字幕条可移动位置，拖动右下角 ◢ 可调整大小，点 ✕ 或通知栏「停止」结束。
 
 小米/红米手机：在「应用设置 → 省电策略」里选「无限制」，否则后台可能被系统杀掉。

@@ -7,7 +7,6 @@ import android.app.AppOpsManager
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -326,13 +325,8 @@ class MainActivity : Activity() {
 
     private fun requestProjection() {
         val mpm = getSystemService(MediaProjectionManager::class.java)
-        val intent = if (Build.VERSION.SDK_INT >= 34) {
-            // 强制“整个屏幕”模式，避免只录单个 App 时抓不到视频 App 的声音
-            mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-        } else {
-            mpm.createScreenCaptureIntent()
-        }
-        startActivityForResult(intent, REQ_PROJECTION)
+        // 不限制共享范围：安卓 14 起可以选“整个屏幕”或“一个应用”，由用户决定
+        startActivityForResult(mpm.createScreenCaptureIntent(), REQ_PROJECTION)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
