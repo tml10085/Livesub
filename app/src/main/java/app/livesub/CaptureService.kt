@@ -34,8 +34,6 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
     @Volatile private var capturing = false
     @Volatile private var gemini: GeminiLiveClient? = null
     private var overlay: SubtitleOverlay? = null
-    /** 快速模式时非空。 */
-    private var fast: FastSubtitler? = null
     private val translated = LineBuffer()
     private val source = LineBuffer()
     private var stopping = false
@@ -67,9 +65,8 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
         LogStore.startSession(
             this, prefs.saveLogs, prefs.apiKey,
             listOf(
-                "模式：" + if (prefs.fastMode) "快速（识别 + 文字翻译）" else "标准（同声传译）",
-                "源语言：" + if (prefs.fastMode) prefs.sourceName + " (" + prefs.sourceCode.ifEmpty { "自动" } + ")" else "自动",
-                "目标语言：${prefs.langName} (${prefs.langCode})",
+                "模型：${GeminiLiveClient.MODEL}（源语言自动识别）",
+                "目标语言：${prefs.langLabel} (${prefs.langCode})",
                 "字号 ${prefs.textSizeSp}sp · 背景不透明度 ${prefs.backgroundAlpha} · 显示原文 ${prefs.showOriginal}",
             )
         )
@@ -98,34 +95,7 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
                 }
                 it.setStatus("正在连接 Gemini…")
             }
-            gemini = if (prefs.fastMode) {
-                val ov = overlay
-                fast = FastSubtitler(
-                    TextTranslator(prefs.apiKey, prefs.sourceName, prefs.langName),
-                    object : FastSubtitler.Ui {
-                        override fun showSource(text: String) {
-                            ov?.setOriginal(text)
-                        }
-
-                        override fun showTranslation(text: String) {
-                            ov?.setTranslation("", text)
-                        }
-
-                        override fun showStatus(text: String) {
-                            ov?.setStatus(text)
-                        }
-                    }
-                )
-                GeminiLiveClient(
-                    prefs.apiKey, GeminiLiveClient.Kind.TRANSCRIBE, prefs.sourceCode, this
-                )
-            } else {
-                GeminiLiveClient(
-                    prefs.apiKey, GeminiLiveClient.Kind.TRANSLATE, prefs.langCode, this
-                )
-            }
-            // 快速模式：连续说话太久时，让识别连接主动定稿
-            fast?.onForceFinalize = { gemini?.forceEndOfSpeech() }
+            gemini = GeminiLiveClient(prefs.apiKey, prefs.langCode, this)
             gemini?.start()
             startCapture(proj)
             running = true
@@ -300,18 +270,9 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
 
     override fun onInput(text: String) {
         main.post {
-            val f = fast
-            if (f != null) {
-                f.onFinal(text)
-            } else {
-                source.add(text)
-                overlay?.setOriginal(source.latest(60))
-            }
+            source.add(text)
+            overlay?.setOriginal(source.latest(60))
         }
-    }
-
-    override fun onInterim(text: String) {
-        main.post { fast?.onInterim(text) }
     }
 
     override fun onOutput(text: String) {
@@ -357,8 +318,6 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
 
         gemini?.stop()
         gemini = null
-        fast?.stop()
-        fast = null
 
         overlay?.hide()
         overlay = null

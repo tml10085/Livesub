@@ -21,7 +21,6 @@ import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
-import android.widget.RadioGroup
 import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
@@ -31,9 +30,6 @@ class MainActivity : Activity() {
 
     private lateinit var keyEdit: EditText
     private lateinit var showKey: TextView
-    private lateinit var modeGroup: RadioGroup
-    private lateinit var sourceRow: View
-    private lateinit var sourceSpinner: Spinner
     private lateinit var langSpinner: Spinner
     private lateinit var sizeSpinner: Spinner
     private lateinit var opacitySpinner: Spinner
@@ -53,9 +49,6 @@ class MainActivity : Activity() {
 
         keyEdit = findViewById(R.id.apiKey)
         showKey = findViewById(R.id.showKey)
-        modeGroup = findViewById(R.id.modeGroup)
-        sourceRow = findViewById(R.id.sourceRow)
-        sourceSpinner = findViewById(R.id.sourceLang)
         langSpinner = findViewById(R.id.targetLang)
         sizeSpinner = findViewById(R.id.textSize)
         opacitySpinner = findViewById(R.id.opacity)
@@ -67,23 +60,18 @@ class MainActivity : Activity() {
         helpText = findViewById(R.id.helpText)
         helpToggle = findViewById(R.id.helpToggle)
 
-        sourceSpinner.adapter = adapter(Prefs.SOURCE_LABELS)
         langSpinner.adapter = adapter(Prefs.LANG_LABELS)
         sizeSpinner.adapter = adapter(Prefs.SIZE_LABELS)
         opacitySpinner.adapter = adapter(Prefs.OPACITY_LABELS)
 
         val prefs = Prefs(this)
         keyEdit.setText(prefs.apiKey)
-        modeGroup.check(if (prefs.fastMode) R.id.modeFast else R.id.modeStandard)
-        sourceSpinner.setSelection(prefs.sourceIndex.coerceIn(Prefs.SOURCE_CODES.indices))
         langSpinner.setSelection(prefs.langIndex.coerceIn(Prefs.LANG_CODES.indices))
         sizeSpinner.setSelection(prefs.sizeIndex.coerceIn(Prefs.SIZES.indices))
         opacitySpinner.setSelection(prefs.opacityIndex.coerceIn(Prefs.OPACITIES.indices))
         originalSwitch.isChecked = prefs.showOriginal
         logSwitch.isChecked = prefs.saveLogs
-        updateModeViews()
 
-        modeGroup.setOnCheckedChangeListener { _, _ -> updateModeViews() }
         showKey.setOnClickListener { toggleKeyVisible() }
         findViewById<TextView>(R.id.getKey).setOnClickListener {
             openUrl("https://aistudio.google.com/apikey")
@@ -159,12 +147,6 @@ class MainActivity : Activity() {
         )
     }
 
-    /** 标准模式自动识别语言，只有快速模式需要选源语言。 */
-    private fun updateModeViews() {
-        val fast = modeGroup.checkedRadioButtonId == R.id.modeFast
-        sourceRow.visibility = if (fast) View.VISIBLE else View.GONE
-    }
-
     private fun toggleKeyVisible() {
         keyVisible = !keyVisible
         keyEdit.inputType = InputType.TYPE_CLASS_TEXT or if (keyVisible) {
@@ -179,8 +161,6 @@ class MainActivity : Activity() {
     private fun savePrefs() {
         val prefs = Prefs(this)
         prefs.apiKey = keyEdit.text.toString().trim()
-        prefs.modeIndex = if (modeGroup.checkedRadioButtonId == R.id.modeFast) 1 else 0
-        prefs.sourceIndex = sourceSpinner.selectedItemPosition
         prefs.langIndex = langSpinner.selectedItemPosition
         prefs.sizeIndex = sizeSpinner.selectedItemPosition
         prefs.opacityIndex = opacitySpinner.selectedItemPosition

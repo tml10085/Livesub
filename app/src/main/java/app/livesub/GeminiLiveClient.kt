@@ -14,31 +14,24 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * 连接 Gemini Live API，两种用法：
- * - TRANSLATE：gemini-3.5-live-translate-preview 同声传译。读取原文（inputTranscription）
- *   和译文（outputTranscription）的文字，译音丢弃不播放。
- * - TRANSCRIBE：gemini-3.5-transcribe-live 实时语音识别。读取临时结果
- *   （interimInputTranscription）和定稿结果（inputTranscription）。
- * 输入都是 16 kHz 单声道 16-bit PCM，每块 100 ms。
+ * 连接 Gemini Live Translate（gemini-3.5-live-translate-preview）做同声传译。
+ * 输入：16 kHz 单声道 16-bit PCM，每块 100 ms。
+ * 输出：读取原文（inputTranscription）和译文（outputTranscription）的文字，译音丢弃不播放。
  *
  * 一个连接大约 10 分钟会被服务器关闭，所以在收到 goAway 或连了 9 分钟时换新连接。
  * 换连接时旧连接再保留几秒，让它把最后一句的结果发完。
  */
 class GeminiLiveClient(
     private val apiKey: String,
-    private val kind: Kind,
-    /** TRANSLATE：目标语言代码；TRANSCRIBE：识别语言代码，空字符串表示自动识别。 */
-    private val langCode: String,
+    /** 目标语言代码，例如 zh-Hans。 */
+    private val targetLang: String,
     private val listener: Listener,
 ) {
-    enum class Kind { TRANSLATE, TRANSCRIBE }
-
     interface Listener {
         fun onStatus(text: String)
         fun onInput(text: String)
-        fun onInterim(text: String) {}
-        fun onOutput(text: String) {}
-        fun onTurnComplete() {}
+        fun onOutput(text: String)
+        fun onTurnComplete()
         fun onFatal(message: String)
     }
 
@@ -59,9 +52,8 @@ class GeminiLiveClient(
     @Volatile private var failures = 0
 
     /**
-     * 设置消息的写法，服务器拒绝时换另一种再试一次：
-     * - TRANSLATE：官方 API 参考把转写开关放在 setup 顶层（0）；翻译文档示例放在 generationConfig 里（1）。
-     * - TRANSCRIBE：带缩短断句停顿的 realtimeInputConfig（0）；不带（1），以防该模型不接受这个参数。
+     * 设置消息的写法：官方 API 参考把转写开关放在 setup 顶层（0）；
+     * 翻译文档示例放在 generationConfig 里（1）。先用 0，服务器拒绝时换 1 再试一次。
      */
     @Volatile private var setupLayout = 0
     private var triedOtherLayout = false
@@ -77,7 +69,7 @@ class GeminiLiveClient(
         ready = false
         connectedAt = 0L
         val myGen = ++generation
-        log("连接 #$myGen 开始（模型 ${if (kind == Kind.TRANSCRIBE) TRANSCRIBE_MODEL else MODEL}，设置写法 $setupLayout）")
+        log("连接 #$myGen 开始（模型 $MODEL，设置写法 $setupLayout）")
         val request = Request.Builder().url(WS_URL + apiKey).build()
         ws = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -120,32 +112,8 @@ class GeminiLiveClient(
     }
 
     private fun setupMessage(): String {
-        if (kind == Kind.TRANSCRIBE) {
-            val languages = JSONArray()
-            if (langCode.isNotEmpty()) languages.put(langCode)
-            val setup = JSONObject()
-                .put("model", "models/$TRANSCRIBE_MODEL")
-                .put(
-                    "generationConfig",
-                    JSONObject().put("responseModalities", JSONArray().put("TEXT"))
-                )
-                .put("inputAudioTranscription", JSONObject().put("languageCodes", languages))
-            if (setupLayout == 0) {
-                // 停顿 300 毫秒就算一句话说完：AI 配音这类几乎不停顿的语音也能断句
-                setup.put(
-                    "realtimeInputConfig",
-                    JSONObject().put(
-                        "automaticActivityDetection",
-                        JSONObject()
-                            .put("silenceDurationMs", VAD_SILENCE_MS)
-                            .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                    )
-                )
-            }
-            return JSONObject().put("setup", setup).toString()
-        }
         val translation = JSONObject()
-            .put("targetLanguageCode", langCode)
+            .put("targetLanguageCode", targetLang)
             .put("echoTargetLanguage", false)
         val generationConfig = JSONObject()
             .put("responseModalities", JSONArray().put("AUDIO"))
@@ -173,27 +141,23 @@ class GeminiLiveClient(
             return
         }
         val tag = if (isCurrent) "#$gen" else "#$gen(旧)"
-        // 记录服务器发来的、不是普通内容的消息（音频除外），方便排查
-        val keys = msg.keys().asSequence().filter { it != "serverContent" && it != "usageMetadata" }.toList()
+        // 记录服务器发来的、不是普通内容的消息（音频除外），方便排查。
+        // sessionResumptionUpdate 大约每秒一条且没有排查价值，不记录。
+        val keys = msg.keys().asSequence()
+            .filter { it !in QUIET_KEYS }
+            .toList()
         if (keys.isNotEmpty()) log("$tag 收到 ${keys.joinToString()}：${LogStore.clip(raw, 300)}")
 
         // 文字：当前连接和正在退役的连接都接收
         msg.optJSONObject("serverContent")?.let { content ->
-            // 临时结果只看当前连接，避免新旧连接的半句互相覆盖
-            if (isCurrent) {
-                content.optJSONObject("interimInputTranscription")?.optString("text")?.let {
-                    log("$tag 临时：${LogStore.clip(it, 120)}")
-                    listener.onInterim(it)
-                }
-            }
             content.optJSONObject("inputTranscription")?.optString("text")
                 ?.takeIf { it.isNotEmpty() }?.let {
-                    log("$tag 原文定稿：${LogStore.clip(it)}")
+                    log("$tag 原文：${LogStore.clip(it)}")
                     listener.onInput(it)
                 }
             content.optJSONObject("outputTranscription")?.optString("text")
                 ?.takeIf { it.isNotEmpty() }?.let {
-                    log("$tag 译文片段：${LogStore.clip(it)}")
+                    log("$tag 译文：${LogStore.clip(it)}")
                     listener.onOutput(it)
                 }
             if (content.optBoolean("turnComplete")) {
@@ -206,9 +170,7 @@ class GeminiLiveClient(
             ready = true
             failures = 0
             connectedAt = SystemClock.elapsedRealtime()
-            listener.onStatus(
-                if (kind == Kind.TRANSCRIBE) "● 快速模式 · 正在聆听" else "● 正在聆听（自动识别语言）"
-            )
+            listener.onStatus("● 正在聆听（自动识别语言）")
         }
         if (msg.has("goAway")) rotate()
         msg.optJSONObject("error")?.let {
@@ -228,19 +190,8 @@ class GeminiLiveClient(
         socket.send("{\"realtimeInput\":{\"audio\":{\"data\":\"$b64\",\"mimeType\":\"audio/pcm;rate=16000\"}}}")
     }
 
-    /**
-     * 让识别模型立即把正在说的内容定稿（官方文档里的“混合 VAD”用法）。
-     * 之后继续发送的音频会自动重新打开音频流。
-     */
-    fun forceEndOfSpeech() {
-        val socket = ws ?: return
-        if (!ready || stopped) return
-        log("连续说话太久，发送 audioStreamEnd 强制定稿")
-        socket.send(AUDIO_STREAM_END)
-    }
-
     private fun log(message: String) {
-        LogStore.log(if (kind == Kind.TRANSCRIBE) "识别" else "同传", message)
+        LogStore.log("同传", message)
     }
 
     /** 开新连接；旧连接停止发音频，保留几秒把剩下的译文收完再关。 */
@@ -249,7 +200,7 @@ class GeminiLiveClient(
         if (stopped || !ready) return
         log("换新连接（连接时长到期或收到 goAway），旧连接 #$generation 保留 ${RETIRE_GRACE_MS / 1000} 秒")
         val old = ws
-        // 告诉旧连接音频结束，让它把正在说的半句定稿发回来
+        // 告诉旧连接音频结束，让它把正在说的半句译完发回来
         old?.send(AUDIO_STREAM_END)
         retiringWs?.close(1000, "rotate")
         retiringWs = old
@@ -284,7 +235,7 @@ class GeminiLiveClient(
         if (isFatal(code, why) || failures >= MAX_FAILURES) {
             stopped = true
             log("放弃重连（连续失败 $failures 次，code=$code，$why）")
-            listener.onFatal("Gemini 连接失败：$why")
+            listener.onFatal(friendlyError(code, why))
             return
         }
         listener.onStatus("重新连接中…（$why）")
@@ -299,12 +250,36 @@ class GeminiLiveClient(
             r.contains("cannot find field") || r.contains("invalid argument")
     }
 
+    /** 重试也没用的错误：立刻停止。 */
     private fun isFatal(code: Int, reason: String): Boolean {
         val r = reason.lowercase()
-        return code == 400 || code == 401 || code == 403 || code == 404 ||
+        return code == 400 || code == 401 || code == 402 || code == 403 || code == 404 ||
+            isBilling(r) ||
             r.contains("api key") || r.contains("api_key") || r.contains("permission") ||
             r.contains("not found") || r.contains("not supported") ||
             r.contains("unknown name") || r.contains("invalid json")
+    }
+
+    private fun isBilling(r: String): Boolean =
+        r.contains("prepayment") || r.contains("credits") || r.contains("billing") ||
+            r.contains("payment")
+
+    /** 把服务器的英文错误换成看得懂的中文说明。 */
+    private fun friendlyError(code: Int, reason: String): String {
+        val r = reason.lowercase()
+        return when {
+            code == 402 || isBilling(r) ->
+                "Gemini 账户的预付费余额已用完。请到 AI Studio 充值，或改用没有开通计费的项目的 API Key。"
+            code == 401 || r.contains("api key") || r.contains("api_key") ->
+                "API Key 无效，请检查是否粘贴完整。"
+            code == 403 || r.contains("permission") ->
+                "这个 API Key 没有使用翻译模型的权限：$reason"
+            code == 429 || r.contains("quota") || r.contains("resource_exhausted") || r.contains("resource exhausted") ->
+                "超出免费额度或请求过于频繁，请稍后再试。"
+            code == 404 || r.contains("not found") ->
+                "找不到翻译模型（可能已更名或下线）：$reason"
+            else -> "Gemini 连接失败：$reason"
+        }
     }
 
     private fun schedule(delayMs: Long, block: () -> Unit) {
@@ -331,14 +306,14 @@ class GeminiLiveClient(
 
     companion object {
         const val MODEL = "gemini-3.5-live-translate-preview"
-        const val TRANSCRIBE_MODEL = "gemini-3.5-transcribe-live"
         private const val WS_URL =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
         private const val ROTATE_AFTER_MS = 9 * 60 * 1000L
         private const val RETIRE_GRACE_MS = 4000L
         private const val SETUP_TIMEOUT_MS = 15_000L
         private const val MAX_FAILURES = 6
-        private const val VAD_SILENCE_MS = 300
         private const val AUDIO_STREAM_END = "{\"realtimeInput\":{\"audioStreamEnd\":true}}"
+        /** 不需要记进日志的消息类型。 */
+        private val QUIET_KEYS = setOf("serverContent", "usageMetadata", "sessionResumptionUpdate")
     }
 }

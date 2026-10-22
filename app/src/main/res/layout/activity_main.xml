@@ -116,56 +116,6 @@
                 style="@style/CardTitle"
                 android:text="翻译" />
 
-            <RadioGroup
-                android:id="@+id/modeGroup"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical">
-
-                <RadioButton
-                    android:id="@+id/modeStandard"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:minHeight="40dp"
-                    android:text="标准模式"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp" />
-
-                <TextView
-                    style="@style/Hint"
-                    android:layout_marginBottom="8dp"
-                    android:paddingStart="32dp"
-                    android:text="@string/hint_standard" />
-
-                <RadioButton
-                    android:id="@+id/modeFast"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:minHeight="40dp"
-                    android:text="快速模式"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp" />
-
-                <TextView
-                    style="@style/Hint"
-                    android:paddingStart="32dp"
-                    android:text="@string/hint_fast" />
-            </RadioGroup>
-
-            <LinearLayout
-                android:id="@+id/sourceRow"
-                style="@style/Row"
-                android:layout_marginTop="8dp">
-
-                <TextView
-                    style="@style/RowLabel"
-                    android:text="视频里说的语言" />
-
-                <Spinner
-                    android:id="@+id/sourceLang"
-                    style="@style/RowSpinner" />
-            </LinearLayout>
-
             <LinearLayout style="@style/Row">
 
                 <TextView
@@ -176,6 +126,11 @@
                     android:id="@+id/targetLang"
                     style="@style/RowSpinner" />
             </LinearLayout>
+
+            <TextView
+                style="@style/Hint"
+                android:layout_marginTop="4dp"
+                android:text="@string/hint_standard" />
         </LinearLayout>
 
         <!-- 字幕外观 -->
