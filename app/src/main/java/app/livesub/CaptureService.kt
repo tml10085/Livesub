@@ -131,7 +131,7 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
     private fun startInForeground() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "实时字幕", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL_ID, "Livesub 字幕", NotificationManager.IMPORTANCE_LOW)
         )
         val stopIntent = PendingIntent.getService(
             this, 0,
@@ -143,8 +143,8 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val notification = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("实时字幕运行中")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Livesub 正在翻译")
             .setContentText("点“停止”结束翻译")
             .setContentIntent(openIntent)
             .setOngoing(true)

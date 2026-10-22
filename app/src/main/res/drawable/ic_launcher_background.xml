@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 图标背景：天蓝到深靛蓝渐变 + 几颗小星星（由 make_android_icon.py 生成） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0 H108 V108 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108"
+                android:startColor="#4FA8FF"
+                android:endColor="#3438A8" />
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.9" android:pathData="M74.80,27 a1.2,1.2 0 1 0 2.40,0 a1.2,1.2 0 1 0 -2.40,0 z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.7" android:pathData="M83.10,36 a0.9,0.9 0 1 0 1.80,0 a0.9,0.9 0 1 0 -1.80,0 z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.6" android:pathData="M69.30,22 a0.7,0.7 0 1 0 1.40,0 a0.7,0.7 0 1 0 -1.40,0 z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.5" android:pathData="M29.20,82 a0.8,0.8 0 1 0 1.60,0 a0.8,0.8 0 1 0 -1.60,0 z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.6" android:pathData="M79.00,80 a1.0,1.0 0 1 0 2.00,0 a1.0,1.0 0 1 0 -2.00,0 z" />
+</vector>

@@ -1,4 +1,4 @@
-# 实时字幕翻译（LiveSub）
+# Livesub（实时字幕翻译）
 
 一个很小的安卓 App：捕获手机里正在播放的视频/直播声音，实时发给 Google Gemini Live Translate（`gemini-3.5-live-translate-preview`），把译文显示成浮在屏幕上的字幕。源语言自动识别（韩语、日语、英语等 70 多种），默认翻译成简体中文。
 
