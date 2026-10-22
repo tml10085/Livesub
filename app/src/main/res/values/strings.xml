@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">实时字幕翻译</string>
     <string name="hint_standard">Gemini 同声传译模型，自动识别语言。译文稳定，但通常慢 3 秒左右。</string>
-    <string name="hint_fast">先实时识别原文，再用文字模型翻译。字幕出得更快，但正在说的这句会边听边改。需要选对视频语言。</string>
+    <string name="hint_fast">实时识别原文，边听边翻译、边纠正，只显示当前一句中文。出得更快，但译文会随着听到的内容变化。需要选对视频语言。</string>
     <string name="help">使用步骤：\n1. 在 aistudio.google.com 申请 Gemini API Key，粘贴到上面。\n2. 点「开始翻译」，依次允许：悬浮窗、录音、通知、录屏（选「整个屏幕」）。\n3. 切到 B 站、YouTube 等视频 App 播放，字幕会浮在屏幕上。\n4. 拖动字幕条可以移动位置；点 ✕ 或通知栏「停止」结束。\n\n说明：\n• 两种模式都使用 Gemini 的免费额度。快速模式请求更频繁，如果碰到限速，字幕刷新会自动变慢。\n• 小米手机建议在应用设置的「省电策略」里选「无限制」，否则后台可能被系统关掉。\n• 部分 App 禁止录制声音（例如有版权保护的视频），这类内容无法翻译。\n• 翻译时会把视频声音实时发送给 Google Gemini。</string>
 </resources>

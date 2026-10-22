@@ -7,6 +7,7 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.SpannableStringBuilder
+import android.text.TextUtils
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
@@ -77,8 +78,10 @@ class SubtitleOverlay(
 
         val textEnd = pad / 2
         original.setTextColor(0xFFB8C4D0.toInt())
-        original.textSize = textSizeSp * 0.72f
-        original.maxLines = 2
+        original.textSize = textSizeSp * 0.68f
+        // 原文只占一行，超长时省略前面、保留最新说的部分，把位置留给中文
+        original.setSingleLine(true)
+        original.ellipsize = TextUtils.TruncateAt.START
         original.setPadding(0, 0, textEnd, (2 * dp).toInt())
         original.visibility = if (prefs.showOriginal) View.VISIBLE else View.GONE
         root.addView(original)
@@ -150,7 +153,7 @@ class SubtitleOverlay(
     }
 
     fun setOriginal(text: String) {
-        original.text = text
+        original.text = text.takeLast(150)
     }
 
     fun setTranslation(previous: String, current: String) {

@@ -5,11 +5,13 @@ import android.os.Looper
 import android.os.SystemClock
 
 /**
- * 快速模式的字幕逻辑（全部在主线程运行）：
- * - 识别模型不断送来“临时结果”（正在说的半句，会变）和“定稿结果”（说完的一句）。
- * - 定稿的句子优先翻译，翻好后变成上一行，作为后面翻译的上下文。
- * - 没有待翻译的定稿时，翻译正在说的半句，显示在当前行，之后会被更新。
- * - 同一时间只发一个翻译请求；碰到限速（HTTP 429）自动拉长间隔。
+ * 快速模式的字幕逻辑（全部在主线程运行）。字幕只显示一句中文：
+ * - 识别模型不断送来“临时结果”（正在说的部分，会变）和“定稿结果”（说完的部分）。
+ * - 还没归档的定稿 + 正在说的临时结果合起来作为“当前这句”，边说边整句翻译，
+ *   每次翻译带上一版译文，让模型只做必要的修改，减少闪动。
+ * - 这句话说完（只剩定稿、没有临时结果）或定稿积累太长时，翻译这些定稿并归档，
+ *   归档的原文→译文作为后面翻译的上下文。
+ * - 同一时间只发一个翻译请求；碰到限速（HTTP 429）自动拉长间隔，成功后逐步恢复。
  */
 class FastSubtitler(
     private val translator: TextTranslator,
@@ -17,24 +19,28 @@ class FastSubtitler(
 ) {
     interface Ui {
         fun showSource(text: String)
-        fun showTranslation(previous: String, current: String)
+        fun showTranslation(text: String)
         fun showStatus(text: String)
     }
 
     private val main = Handler(Looper.getMainLooper())
+    /** 已归档的 原文→译文，作为上下文。 */
     private val history = ArrayDeque<Pair<String, String>>()
+    /** 已定稿但还没归档的原文。 */
     private val pendingFinal = StringBuilder()
     private var interim = ""
-    private var previousLine = ""
-    private var currentLine = ""
+    /** 当前这句上一次的译文，用于下一次翻译时少改动。归档后清空。 */
+    private var draft = ""
+    /** draft 对应的原文。 */
+    private var draftSource = ""
 
     private var inFlight = false
     private var scheduled = false
     private var stopped = false
     private var lastRequestAt = 0L
-    private var lastInterimRequested = ""
-    /** 每来一句定稿加 1，用来识别过期的半句译文。 */
-    private var utteranceSeq = 0
+    private var lastRequestedText = ""
+    /** 每归档一次加 1；归档之前发出的整句译文回来时已经过期，直接丢掉。 */
+    private var archiveSeq = 0
     private var minInterval = BASE_INTERVAL_MS
     private var throttled = false
 
@@ -69,33 +75,41 @@ class FastSubtitler(
         if (stopped) return
         val t = text.trim()
         if (t.isEmpty()) return
-        // 进入下一句：之后回来的上一句半句译文都作废
-        utteranceSeq++
         if (pendingFinal.isNotEmpty()) pendingFinal.append(' ')
         pendingFinal.append(t)
         interim = ""
-        lastInterimRequested = ""
         showSource()
         schedule()
     }
 
-    private fun showSource() {
-        val src = buildString {
-            append(pendingFinal)
-            if (interim.isNotEmpty()) {
-                if (isNotEmpty()) append(' ')
-                append(interim)
-            }
+    /** 当前这句的全部原文：未归档的定稿 + 正在说的部分。 */
+    private fun currentSource(): String = buildString {
+        append(pendingFinal)
+        if (interim.isNotEmpty()) {
+            if (isNotEmpty()) append(' ')
+            append(interim)
         }
-        ui.showSource(src.ifEmpty { history.lastOrNull()?.first.orEmpty() }.takeLast(80))
     }
+
+    private fun showSource() {
+        ui.showSource(currentSource().ifEmpty { history.lastOrNull()?.first.orEmpty() })
+    }
+
+    /** 该归档了：这句已经说完（没有临时结果），或者定稿积累太长。 */
+    private fun shouldArchive(): Boolean =
+        pendingFinal.isNotEmpty() && (interim.isEmpty() || pendingFinal.length >= ARCHIVE_CHARS)
 
     private fun schedule() {
         if (stopped || inFlight || scheduled) return
-        val hasFinal = pendingFinal.isNotEmpty()
-        val interimWorthIt = interim.length >= MIN_INTERIM_CHARS && interim != lastInterimRequested
-        if (!hasFinal && !interimWorthIt) return
-        val interval = if (hasFinal) minInterval else maxOf(minInterval, INTERIM_INTERVAL_MS)
+        // 定稿内容和刚翻译过的整句完全一样：直接用那版译文归档，不再发请求
+        if (shouldArchive() && draft.isNotEmpty() && pendingFinal.toString() == draftSource) {
+            archive(draftSource, draft)
+            return
+        }
+        val isArchive = shouldArchive()
+        val text = if (isArchive) pendingFinal.toString() else currentSource()
+        if (!worthRequesting(text, isArchive)) return
+        val interval = if (isArchive) minInterval else maxOf(minInterval, PARTIAL_INTERVAL_MS)
         val delay = (lastRequestAt + interval - SystemClock.uptimeMillis()).coerceAtLeast(0L)
         scheduled = true
         main.postDelayed({
@@ -106,65 +120,90 @@ class FastSubtitler(
 
     private fun fire() {
         if (stopped || inFlight) return
-        val finalText = pendingFinal.toString()
-        val isFinal = finalText.isNotEmpty()
-        val text = if (isFinal) finalText else interim
-        if (text.isEmpty() || (!isFinal && text == lastInterimRequested)) return
+        // 等待期间情况可能变了，按现在的状态重新决定
+        val isArchive = shouldArchive()
+        val finalSnapshot = pendingFinal.toString()
+        val text = if (isArchive) finalSnapshot else currentSource()
+        if (!worthRequesting(text, isArchive)) return
+        // 因为太长而提前归档时，只翻译定稿那部分；上一版译文覆盖的内容更多，不能当参考
+        val draftForRequest = if (isArchive && interim.isNotEmpty()) "" else draft
 
         inFlight = true
         lastRequestAt = SystemClock.uptimeMillis()
-        if (!isFinal) lastInterimRequested = text
-        val seqAtRequest = utteranceSeq
+        lastRequestedText = text
+        val seqAtRequest = archiveSeq
 
-        translator.translate(text, history.toList(), partial = !isFinal, object : TextTranslator.Callback {
-            override fun onResult(translation: String) {
-                inFlight = false
-                if (stopped) return
-                // 成功后逐步恢复：每次缩短到 3/4，大约 10 次成功就回到正常速度
-                minInterval = (minInterval * 3 / 4).coerceAtLeast(BASE_INTERVAL_MS)
-                if (throttled && minInterval == BASE_INTERVAL_MS) {
-                    throttled = false
-                    ui.showStatus("● 快速模式 · 正在聆听")
-                }
-                if (isFinal) {
-                    // 去掉已翻译的定稿；翻译期间可能又来了新定稿，保留它们
-                    if (pendingFinal.startsWith(finalText)) {
-                        pendingFinal.delete(0, finalText.length)
-                        while (pendingFinal.isNotEmpty() && pendingFinal[0] == ' ') {
-                            pendingFinal.deleteCharAt(0)
-                        }
-                    } else {
-                        pendingFinal.setLength(0)
+        translator.translate(
+            text, history.toList(), partial = !isArchive, draft = draftForRequest,
+            callback = object : TextTranslator.Callback {
+                override fun onResult(translation: String) {
+                    inFlight = false
+                    if (stopped) return
+                    // 成功后逐步恢复：每次缩短到 3/4，大约 10 次成功就回到正常速度
+                    minInterval = (minInterval * 3 / 4).coerceAtLeast(BASE_INTERVAL_MS)
+                    if (throttled && minInterval == BASE_INTERVAL_MS) {
+                        throttled = false
+                        ui.showStatus("● 快速模式 · 正在聆听")
                     }
-                    history.addLast(finalText to translation)
-                    while (history.size > CONTEXT_SIZE) history.removeFirst()
-                    previousLine = translation
-                    currentLine = ""
-                } else if (seqAtRequest == utteranceSeq && interim.isNotEmpty()) {
-                    // 半句的译文：只有这句话还没说完时才显示；
-                    // 如果这期间这句已经定稿（seq 变了），旧的半句译文直接丢掉
-                    currentLine = translation
+                    if (isArchive) {
+                        archive(finalSnapshot, translation)
+                        return
+                    }
+                    if (seqAtRequest == archiveSeq) {
+                        draft = translation
+                        draftSource = text
+                        ui.showTranslation(translation)
+                    }
+                    // seq 变了：这段整句译文包含了已归档的内容，丢掉，等下一次
+                    schedule()
                 }
-                ui.showTranslation(previousLine, currentLine)
-                schedule()
-            }
 
-            override fun onError(httpCode: Int, message: String) {
-                inFlight = false
-                if (stopped) return
-                throttled = true
-                if (httpCode == 429) {
+                override fun onError(httpCode: Int, message: String) {
+                    inFlight = false
+                    if (stopped) return
+                    throttled = true
                     minInterval = (minInterval * 2).coerceAtMost(MAX_INTERVAL_MS)
-                    ui.showStatus("免费额度限速中，字幕刷新变慢（${minInterval / 1000} 秒/次）")
-                } else {
-                    minInterval = (minInterval * 2).coerceAtMost(MAX_INTERVAL_MS)
-                    ui.showStatus("翻译出错：${message.take(60)}")
+                    if (httpCode == 429) {
+                        ui.showStatus("免费额度限速中，字幕刷新变慢（${minInterval / 1000} 秒/次）")
+                    } else {
+                        ui.showStatus("翻译出错：${message.take(60)}")
+                    }
+                    // 允许用同样的内容重试
+                    lastRequestedText = ""
+                    schedule()
                 }
-                // 半句失败不要紧，下次用新的半句重试
-                if (!isFinal) lastInterimRequested = ""
-                schedule()
             }
-        })
+        )
+    }
+
+    /**
+     * 正在说的半句至少要有几个字才值得翻译；说完的句子再短（比如“네”）也要翻译。
+     * 和上次请求一模一样的内容不重复发。
+     */
+    private fun worthRequesting(text: String, isArchive: Boolean): Boolean {
+        if (text.isEmpty() || text == lastRequestedText) return false
+        return isArchive || text.length >= MIN_CHARS
+    }
+
+    /** 把一段定稿原文和它的译文归档，作为上下文，并显示这段译文。 */
+    private fun archive(finalText: String, translation: String) {
+        // 去掉已归档的定稿；翻译期间可能又来了新定稿，保留它们
+        if (pendingFinal.startsWith(finalText)) {
+            pendingFinal.delete(0, finalText.length)
+            while (pendingFinal.isNotEmpty() && pendingFinal[0] == ' ') {
+                pendingFinal.deleteCharAt(0)
+            }
+        } else {
+            pendingFinal.setLength(0)
+        }
+        history.addLast(finalText to translation)
+        while (history.size > CONTEXT_SIZE) history.removeFirst()
+        archiveSeq++
+        draft = ""
+        draftSource = ""
+        lastRequestedText = ""
+        ui.showTranslation(translation)
+        schedule()
     }
 
     fun stop() {
@@ -174,10 +213,13 @@ class FastSubtitler(
     }
 
     companion object {
-        private const val BASE_INTERVAL_MS = 1000L
-        private const val INTERIM_INTERVAL_MS = 1800L
+        private const val BASE_INTERVAL_MS = 800L
+        /** 正在说的句子多久刷新一次译文。 */
+        private const val PARTIAL_INTERVAL_MS = 1200L
         private const val MAX_INTERVAL_MS = 16_000L
-        private const val MIN_INTERIM_CHARS = 4
+        private const val MIN_CHARS = 3
+        /** 一直说个不停时，定稿积累到这么长就先归档一段，避免整句越来越长。 */
+        private const val ARCHIVE_CHARS = 60
         private const val CONTEXT_SIZE = 3
     }
 }

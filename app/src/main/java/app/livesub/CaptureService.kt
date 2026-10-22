@@ -98,8 +98,8 @@ class CaptureService : Service(), GeminiLiveClient.Listener {
                             ov?.setOriginal(text)
                         }
 
-                        override fun showTranslation(previous: String, current: String) {
-                            ov?.setTranslation(previous, current)
+                        override fun showTranslation(text: String) {
+                            ov?.setTranslation("", text)
                         }
 
                         override fun showStatus(text: String) {

@@ -38,11 +38,13 @@ class TextTranslator(
     /**
      * @param context 最近几句已经定稿的 原文→译文，帮助模型理解上下文和人名
      * @param partial 原文是不是还没说完的半句
+     * @param draft 同一句话上一次（内容更少时）的译文，用来让新译文尽量少改动、减少字幕闪动
      */
     fun translate(
         text: String,
         context: List<Pair<String, String>>,
         partial: Boolean,
+        draft: String,
         callback: Callback,
     ) {
         val system = buildString {
@@ -50,6 +52,9 @@ class TextTranslator(
             append("只输出译文本身，不要解释、不要加引号、不要输出原文。")
             append("识别文本可能有错字或缺少标点，请结合上下文理解，译文要口语、简洁。")
             if (partial) append("这句话还没说完，只翻译已经说出的部分，不要猜测或补全后面的内容。")
+            if (draft.isNotEmpty()) {
+                append("用户会给出这句话上一版的译文，请在它的基础上更新：已经正确的部分保持原样，只修改需要改的地方，再补上新内容。")
+            }
         }
         val user = buildString {
             if (context.isNotEmpty()) {
@@ -60,6 +65,7 @@ class TextTranslator(
                 }
                 append('\n')
             }
+            if (draft.isNotEmpty()) append("上一版译文：\n").append(draft).append("\n\n")
             append("需要翻译：\n").append(text)
         }
         val body = JSONObject()
