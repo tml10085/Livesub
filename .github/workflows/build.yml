@@ -23,11 +23,30 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+      # 签名密钥存在仓库的 Actions Secrets 里（KEYSTORE_BASE64、KEYSTORE_PASSWORD），不进代码
+      - name: Restore signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::缺少 Secrets：KEYSTORE_BASE64 / KEYSTORE_PASSWORD，无法签名"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/livesub-release.jks"
+
+      - name: Build release APK
+        env:
+          LIVESUB_KEYSTORE: ${{ runner.temp }}/livesub-release.jks
+          LIVESUB_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk "Livesub-${{ github.run_number }}.apk"
+        run: cp app/build/outputs/apk/release/app-release.apk "Livesub-${{ github.run_number }}.apk"
+
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/livesub-release.jks"
 
       - uses: actions/upload-artifact@v4
         with:

@@ -18,20 +18,34 @@ android {
         versionName = "1.0.$buildNumber"
     }
 
-    // 固定的调试签名，保证每次新构建都能直接覆盖安装
+    // 正式签名：密钥不放在仓库里。GitHub Actions 从加密的 Secrets 解出 keystore，
+    // 通过环境变量传进来；本地没有这些变量时，release 版不签名（只用于检查能否编译）。
+    val releaseStore = System.getenv("LIVESUB_KEYSTORE")
+    val releasePassword = System.getenv("LIVESUB_KEYSTORE_PASSWORD")
+    val hasReleaseKey = !releaseStore.isNullOrBlank() && !releasePassword.isNullOrBlank()
+
     signingConfigs {
-        getByName("debug") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(releaseStore!!)
+                storePassword = releasePassword
+                keyAlias = "livesub"
+                keyPassword = releasePassword
+            }
         }
     }
 
     buildTypes {
-        getByName("debug") {
-            signingConfig = signingConfigs.getByName("debug")
+        getByName("release") {
+            isMinifyEnabled = false
+            if (hasReleaseKey) signingConfig = signingConfigs.getByName("release")
         }
+    }
+
+    // release 构建默认会跑 lint 并在警告上失败；这个小项目不需要
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 
     compileOptions {

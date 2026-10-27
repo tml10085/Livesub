@@ -16,6 +16,8 @@
 
 每次推送到 `main`，GitHub Actions 会自动编译，并在 **Releases** 里发布一个新的 `Livesub-编号.apk`。用手机打开本仓库的 Releases 页面，点最新的 APK 下载安装即可。新版本可以直接覆盖安装。
 
+签名密钥不在仓库里：构建时从仓库的 Actions Secrets（`KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`）读取。密钥备份由作者自己保管，丢了以后发的新版本就不能覆盖安装旧版本。
+
 ## 使用
 
 1. 申请 API Key：Gemini 在 [Google AI Studio](https://aistudio.google.com/apikey)；通义千问在 [阿里云百炼](https://bailian.console.aliyun.com/)（北京）或 [Model Studio 国际站](https://modelstudio.console.alibabacloud.com/)（新加坡）。
