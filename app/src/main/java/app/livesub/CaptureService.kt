@@ -35,8 +35,10 @@ class CaptureService : Service(), Translator.Listener {
     @Volatile private var translator: Translator? = null
     private var overlay: SubtitleOverlay? = null
     private val translated = LineBuffer()
-    private val source = LineBuffer()
+    private var source = LineBuffer()
     /** “正在说”的原文（混合模式）。 */
+    /** 原文跟着译文一起换行（通义千问的几种方式）。 */
+    private var pairedLines = false
     private var liveText = ""
     private var liveTranslation = ""
     private var liveDone = false
@@ -79,6 +81,9 @@ class CaptureService : Service(), Translator.Listener {
         val qwen = provider == Prefs.PROVIDER_QWEN
         val split = provider == Prefs.PROVIDER_QWEN_SPLIT
         val local = provider == Prefs.PROVIDER_QWEN_LOCAL
+        // 通义千问的原文和译文是一小句一小句成对到的：原文不自己按标点换行，跟着译文一起换
+        pairedLines = qwen || split || local
+        source = LineBuffer(punctuationBreaks = !pairedLines)
         val sourceLabel = Prefs.SOURCE_LANG_LABELS[prefs.sourceLangIndex]
         LogStore.startSession(
             this, prefs.saveLogs, prefs.activeKey,
@@ -333,7 +338,10 @@ class CaptureService : Service(), Translator.Listener {
                 main.removeCallbacks(clearLive)
                 clearLive.run()
             }
+            val ended = translated.sentenceEnded
             translated.add(text)
+            // 译文这一句结束了：原文也到此为止，下一句一起换行，两者始终是同一句
+            if (pairedLines && !ended && translated.sentenceEnded) source.endSentence()
             overlay?.setTranslation(translated.previous, translated.currentText)
         }
     }
@@ -379,8 +387,8 @@ class CaptureService : Service(), Translator.Listener {
 
     override fun onTurnComplete() {
         main.post {
-            translated.commit()
-            source.commit()
+            translated.endSentence()
+            source.endSentence()
             overlay?.setTranslation(translated.previous, translated.currentText)
         }
     }

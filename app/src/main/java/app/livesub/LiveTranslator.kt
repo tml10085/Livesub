@@ -58,6 +58,16 @@ class LiveTranslator(
         }
     }
 
+    /** 前面的内容作废（已经有正式译文了）：还在路上的结果不要了，之后的文字算新的一段。 */
+    fun reset() {
+        synchronized(lock) {
+            segment++
+            segmentDone = false
+            lastSent = ""
+            pending = null
+        }
+    }
+
     fun stop() {
         synchronized(lock) {
             stopped = true

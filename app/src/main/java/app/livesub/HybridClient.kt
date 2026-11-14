@@ -35,7 +35,10 @@ class HybridClient(
             override fun onStatus(text: String) = listener.onStatus(text)
 
             // 同传自己的原文和译文同时到、一一对应，照常显示成一对
-            override fun onInput(text: String) = listener.onInput(text)
+            override fun onInput(text: String) {
+                listener.onInput(text)
+                coverLive(text)
+            }
 
             override fun onInputPreview(text: String) = listener.onInputPreview(text)
 
@@ -66,14 +69,12 @@ class HybridClient(
             // 实时原文比译文早出来，单独作为“正在说”显示，不和译文配对
             override fun onInput(text: String) {
                 if (asrFailed || text.isBlank()) return
-                listener.onLive(text.trim(), true)
-                liveTranslator.update(text, true)
+                showLive(text, true)
             }
 
             override fun onInputPreview(text: String) {
                 if (asrFailed || text.isBlank()) return
-                listener.onLive(text.trim(), false)
-                liveTranslator.update(text, false)
+                showLive(text, false)
             }
 
             override fun onOutput(text: String) {}
@@ -87,6 +88,32 @@ class HybridClient(
             }
         },
     )
+
+    /** “正在说”里还没被正式译文覆盖的部分。 */
+    private val liveTail = LiveTail()
+
+    /** 流式识别更新了：只显示、只翻译还没有正式译文的那部分。 */
+    private fun showLive(text: String, done: Boolean) {
+        synchronized(liveTail) {
+            val tail = liveTail.onLive(text, done)
+            listener.onLive(tail, done)
+            if (tail.isNotEmpty()) liveTranslator.update(tail, done)
+        }
+    }
+
+    /** 同传给出了正式原文：“正在说”开头对应的部分已经显示在上面了，去掉它。 */
+    private fun coverLive(formal: String) {
+        if (asrFailed) return
+        synchronized(liveTail) {
+            if (!liveTail.onFormal(formal) || liveTail.isDone) return
+            // 前半句的临时译文作废，剩下的后半句重新翻
+            val tail = liveTail.tail()
+            liveTranslator.reset()
+            listener.onLiveTranslation("")
+            listener.onLive(tail, false)
+            if (tail.isNotEmpty()) liveTranslator.update(tail, false)
+        }
+    }
 
     override fun start() {
         translator.start()
