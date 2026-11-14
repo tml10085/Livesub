@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Livesub</string>
-    <string name="hint_standard">自动识别视频里说的语言（韩语、日语、英语等 70 多种）。</string>
+    <string name="hint_standard">Gemini 总是自动识别要翻译的语言；「视频语言」只是给原文识别的提示，一般选自动识别即可。</string>
     <string name="hint_qwen">「视频语言」只对 Qwen3.5 生效，Qwen3.8 总是自动识别。选「繁體中文」时按「中文」翻译。</string>
     <string name="hint_split">主播说一种语言、背景音乐是另一种时，指定「视频语言」更不容易被带偏；其他情况选自动识别即可。</string>
     <string name="hint_qwen_options">Key 要和地域对应：在中国大陆的阿里云百炼申请的选“北京”，在国际站 Model Studio 申请的选“新加坡”。</string>

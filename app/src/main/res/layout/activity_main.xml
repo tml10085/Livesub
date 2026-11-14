@@ -152,10 +152,7 @@
                     style="@style/CardTitle"
                     android:text="语言" />
 
-                <LinearLayout
-                    android:id="@+id/sourceLangRow"
-                    style="@style/Row"
-                    android:visibility="gone">
+                <LinearLayout style="@style/Row">
 
                     <TextView
                         style="@style/RowLabel"

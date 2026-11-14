@@ -74,7 +74,7 @@ class CaptureService : Service(), Translator.Listener {
                         " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
                     qwen -> "服务：通义千问 · 模型：${prefs.qwenModel} · 地域：${prefs.qwenRegionLabel}" +
                         " · 源语言：$sourceLabel（仅 Qwen3.5 生效）"
-                    else -> "服务：Gemini · 模型：${GeminiLiveClient.MODEL}（源语言自动识别）"
+                    else -> "服务：Gemini · 模型：${GeminiLiveClient.MODEL} · 视频语言提示：$sourceLabel"
                 },
                 "目标语言：${prefs.langLabel} (${
                     when {
@@ -120,7 +120,7 @@ class CaptureService : Service(), Translator.Listener {
                     prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
                     prefs.sourceLangCode, this
                 )
-                else -> GeminiLiveClient(prefs.apiKey, prefs.langCode, this)
+                else -> GeminiLiveClient(prefs.apiKey, prefs.langCode, prefs.sourceLangCode, this)
             }
             translator?.start()
             startCapture(proj)

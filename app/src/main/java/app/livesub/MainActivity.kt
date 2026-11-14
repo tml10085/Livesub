@@ -43,7 +43,6 @@ class MainActivity : Activity() {
     private lateinit var summary: TextView
     private lateinit var toggleBtn: Button
     private lateinit var providerCards: List<View>
-    private lateinit var sourceLangRow: View
     private lateinit var sourceSpinner: Spinner
     private lateinit var langSpinner: Spinner
     private lateinit var providerHint: TextView
@@ -95,7 +94,6 @@ class MainActivity : Activity() {
         providerCards = listOf(
             findViewById(R.id.providerGemini), findViewById(R.id.providerQwen), findViewById(R.id.providerSplit),
         )
-        sourceLangRow = findViewById(R.id.sourceLangRow)
         sourceSpinner = findViewById(R.id.sourceLang)
         langSpinner = findViewById(R.id.targetLang)
         providerHint = findViewById(R.id.providerHint)
@@ -264,8 +262,6 @@ class MainActivity : Activity() {
 
     private fun applyProviderUi() {
         providerCards.forEachIndexed { index, card -> card.isSelected = index == provider }
-        // 只有阿里的两种方式能指定视频语言
-        sourceLangRow.visibility = if (Prefs.usesQwenKey(provider)) View.VISIBLE else View.GONE
         providerHint.setText(
             when (provider) {
                 Prefs.PROVIDER_QWEN_SPLIT -> R.string.hint_split
@@ -288,7 +284,7 @@ class MainActivity : Activity() {
             else -> "Gemini"
         }
         val sourceIndex = sourceSpinner.selectedItemPosition.coerceIn(Prefs.SOURCE_LANG_LABELS.indices)
-        val source = if (Prefs.usesQwenKey(provider)) Prefs.SOURCE_LANG_LABELS[sourceIndex] else "自动识别"
+        val source = Prefs.SOURCE_LANG_LABELS[sourceIndex]
         val target = Prefs.LANG_LABELS[langSpinner.selectedItemPosition.coerceIn(Prefs.LANG_LABELS.indices)]
         summary.text = "$service · $source → $target"
 

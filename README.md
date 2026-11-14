@@ -4,7 +4,7 @@
 
 可选三种翻译方式（Gemini 和阿里各自保存 Key，阿里的两种共用一个 Key）：
 
-- **Google Gemini**：Live Translate（`gemini-3.5-live-translate-preview`），70 多种语言。
+- **Google Gemini**：Live Translate（`gemini-3.5-live-translate-preview`），70 多种语言。「视频语言」只作为原文识别的语言提示，翻译的源语言总是自动识别。
 - **阿里 通义千问 Qwen**：实时音视频翻译（`qwen3.8-livetranslate-flash-realtime` 或 `qwen3.5-livetranslate-flash-realtime`），60 种语言。地域可选中国大陆（北京）或国际（新加坡），Key 要和地域对应。只请求文字输出，不回传译文语音。「视频语言」只对 Qwen3.5 生效。
 - **阿里 快速字幕（识别 + 翻译）**：实时语音识别（`qwen3-asr-flash-realtime`）边说边显示原文，一句说完马上用文字翻译模型（`qwen-mt-flash`）整句翻译；还没说完的半句先显示临时译文，说完后替换。可以指定「视频语言」（主播说一种语言、背景音乐是另一种时更不容易被带偏）。
 

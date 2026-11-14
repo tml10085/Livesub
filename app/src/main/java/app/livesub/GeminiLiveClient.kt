@@ -25,6 +25,8 @@ class GeminiLiveClient(
     private val apiKey: String,
     /** 目标语言代码，例如 zh-Hans。 */
     private val targetLang: String,
+    /** 视频语言代码（ko、ja…），空字符串 = 自动识别。只作为原文识别的语言提示，接口不能指定翻译的源语言。 */
+    private val sourceLang: String,
     private val listener: Translator.Listener,
 ) : Translator {
 
@@ -51,6 +53,9 @@ class GeminiLiveClient(
      */
     @Volatile private var setupLayout = 0
     private var triedOtherLayout = false
+
+    /** 是否带上语言提示。服务器不接受时去掉再试，不影响翻译。 */
+    @Volatile private var useLangHint = sourceLang.isNotEmpty()
 
     override fun start() {
         stopped = false
@@ -115,11 +120,18 @@ class GeminiLiveClient(
         val setup = JSONObject()
             .put("model", "models/$MODEL")
             .put("generationConfig", generationConfig)
+        val inputTranscription = JSONObject()
+        if (useLangHint) {
+            // 文档：languageCodes 是“音频里有哪些语言”的提示，省略时自动识别。中文用 zh-Hans
+            inputTranscription.put(
+                "languageCodes", JSONArray().put(if (sourceLang == "zh") "zh-Hans" else sourceLang)
+            )
+        }
         if (setupLayout == 0) {
-            setup.put("inputAudioTranscription", JSONObject())
+            setup.put("inputAudioTranscription", inputTranscription)
             setup.put("outputAudioTranscription", JSONObject())
         } else {
-            generationConfig.put("inputAudioTranscription", JSONObject())
+            generationConfig.put("inputAudioTranscription", inputTranscription)
             generationConfig.put("outputAudioTranscription", JSONObject())
         }
         return JSONObject().put("setup", setup).toString()
@@ -225,6 +237,15 @@ class GeminiLiveClient(
         generation++
         ready = false
         val why = reason.ifBlank { "code $code" }
+
+        // 带了语言提示被拒绝：先去掉提示再试，翻译本身不依赖它
+        if (!wasReady && useLangHint && looksLikeBadSetup(why)) {
+            useLangHint = false
+            log("设置被拒绝（$why），去掉语言提示重试")
+            listener.onStatus("换一种设置格式重试…")
+            schedule(300) { connect() }
+            return
+        }
 
         // 还没初始化成功就被拒绝：可能是设置消息格式不对，换另一种写法试一次
         if (!wasReady && !triedOtherLayout && looksLikeBadSetup(why)) {

@@ -28,7 +28,7 @@ class Prefs(context: Context) {
         get() = sp.getInt("qwenModel", 0).coerceIn(QWEN_MODELS.indices)
         set(value) = sp.edit().putInt("qwenModel", value).apply()
 
-    /** 源语言：0 = 自动识别。只有快速字幕和 Qwen3.5 用得上。 */
+    /** 视频语言：0 = 自动识别。快速字幕和 Qwen3.5 按它识别；Gemini 只当作提示；Qwen3.8 不支持。 */
     var sourceLangIndex: Int
         get() = sp.getInt("sourceLang", 0).coerceIn(SOURCE_LANG_CODES.indices)
         set(value) = sp.edit().putInt("sourceLang", value).apply()
