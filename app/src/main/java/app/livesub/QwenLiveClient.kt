@@ -41,13 +41,21 @@ class QwenLiveClient(
     private val listener: Translator.Listener,
 ) : Translator {
 
-    // 心跳 8 秒：连接卡死时 8–16 秒内就能发现并重连（原来要 20–40 秒）
+    // 不用 WebSocket 心跳：阿里的服务器经常不回，开了反而会把正常的连接掐断。
+    // 连接是否卡死由 AudioUplink 根据“数据发不发得出去”判断。
     private val http = OkHttpClient.Builder()
-        .pingInterval(8, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private val backlog = AudioBacklog()
+    private val uplink = AudioUplink(
+        backlog,
+        { chunk -> "{\"type\":\"input_audio_buffer.append\",\"audio\":\"" + Base64.encodeToString(chunk, Base64.NO_WRAP) + "\"}" },
+        ::log,
+    )
+    /** uplink 当前统计的是哪条连接（只在录音线程上访问）。 */
+    private var uplinkSocket: WebSocket? = null
 
     @Volatile private var ws: WebSocket? = null
     @Volatile private var ready = false
@@ -349,14 +357,12 @@ class QwenLiveClient(
             if (!stopped) backlog.addPending(pcm)
             return
         }
-        for (old in backlog.takePending()) send(socket, old)
-        send(socket, pcm.copyOf())
-    }
-
-    private fun send(socket: WebSocket, chunk: ByteArray) {
-        val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
-        socket.send("{\"type\":\"input_audio_buffer.append\",\"audio\":\"$b64\"}")
-        backlog.noteSent(chunk)
+        if (socket !== uplinkSocket) {
+            uplinkSocket = socket
+            uplink.reset()
+        }
+        // 返回 false：很久发不出数据，连接卡死了。强制断开，onFailure 里会重连
+        if (!uplink.send(socket, pcm)) socket.cancel()
     }
 
     @Synchronized
@@ -384,7 +390,7 @@ class QwenLiveClient(
         // 发出去但服务器没回应的音频，重连后重发
         val requeued = backlog.requeueSent()
         listener.onStatus("重新连接中…（$why）")
-        val delay = if (failures <= 1) 300L else minOf(15_000L, 1000L shl failures)
+        val delay = if (failures <= 1) 300L else minOf(5_000L, 500L shl failures)
         log(
             "断开（code=$code，$why，连接存活 ${lived / 1000} 秒），$delay 毫秒后重连，" +
                 "连续失败 $failures 次，重发 ${requeued / 10.0} 秒音频"

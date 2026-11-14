@@ -43,18 +43,27 @@ class QwenSplitClient(
     private val listener: Translator.Listener,
 ) : Translator {
 
+    // 不用 WebSocket 心跳：阿里的服务器经常不回，开了反而会把正常的连接掐断。
+    // 连接是否卡死由 AudioUplink 根据“数据发不发得出去”判断。
     private val http = OkHttpClient.Builder()
-        .pingInterval(PING_SECONDS, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
     private val translateHttp = http.newBuilder()
-        .pingInterval(0, TimeUnit.SECONDS)
         .connectTimeout(6, TimeUnit.SECONDS)
+        .writeTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .callTimeout(10, TimeUnit.SECONDS)
         .build()
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private val backlog = AudioBacklog()
+    private val uplink = AudioUplink(
+        backlog,
+        { chunk -> "{\"type\":\"input_audio_buffer.append\",\"audio\":\"" + Base64.encodeToString(chunk, Base64.NO_WRAP) + "\"}" },
+        ::log,
+    )
+    /** uplink 当前统计的是哪条连接（只在录音线程上访问）。 */
+    private var uplinkSocket: WebSocket? = null
 
     @Volatile private var ws: WebSocket? = null
     @Volatile private var ready = false
@@ -79,6 +88,10 @@ class QwenSplitClient(
     private var inFlight = false
     private var pumpScheduled = false
     private var requestSeq = 0
+    /** 正在进行的翻译请求；一句说完时如果它只是半句翻译，就取消它，让整句马上翻译。 */
+    private var currentCall: Call? = null
+    private var currentIsFinal = false
+    private var canceledId = -1
 
     override fun start() {
         stopped = false
@@ -283,6 +296,11 @@ class QwenSplitClient(
         synchronized(tl) {
             finals.addLast(text)
             partial = ""
+            // 半句翻译还在路上：它的结果已经没用了，取消掉，不让整句等它
+            if (inFlight && !currentIsFinal) {
+                canceledId = requestSeq
+                currentCall?.cancel()
+            }
         }
         pump()
     }
@@ -295,17 +313,16 @@ class QwenSplitClient(
     override fun sendAudio(pcm: ByteArray) {
         val socket = ws
         if (socket == null || !ready || stopped) {
+            // 重连期间先存着，连上后补发
             if (!stopped) backlog.addPending(pcm)
             return
         }
-        for (old in backlog.takePending()) send(socket, old)
-        send(socket, pcm.copyOf())
-    }
-
-    private fun send(socket: WebSocket, chunk: ByteArray) {
-        val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
-        socket.send("{\"type\":\"input_audio_buffer.append\",\"audio\":\"$b64\"}")
-        backlog.noteSent(chunk)
+        if (socket !== uplinkSocket) {
+            uplinkSocket = socket
+            uplink.reset()
+        }
+        // 返回 false：很久发不出数据，连接卡死了。强制断开，onFailure 里会重连
+        if (!uplink.send(socket, pcm)) socket.cancel()
     }
 
     @Synchronized
@@ -324,7 +341,7 @@ class QwenSplitClient(
         }
         val requeued = backlog.requeueSent()
         listener.onStatus("重新连接中…（$why）")
-        val delay = if (failures <= 1) 300L else minOf(15_000L, 1000L shl failures)
+        val delay = if (failures <= 1) 300L else minOf(5_000L, 500L shl failures)
         log(
             "断开（code=$code，$why，连接存活 ${lived / 1000} 秒），$delay 毫秒后重连，" +
                 "连续失败 $failures 次，重发 ${requeued / 10.0} 秒音频"
@@ -389,7 +406,12 @@ class QwenSplitClient(
             .post(body.toRequestBody(JSON_TYPE))
             .build()
         val started = SystemClock.elapsedRealtime()
-        translateHttp.newCall(request).enqueue(object : Callback {
+        val call = translateHttp.newCall(request)
+        synchronized(tl) {
+            currentCall = call
+            currentIsFinal = isFinal
+        }
+        call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 onTranslateError(id, text, isFinal, retriesLeft, -1, e.message ?: e.javaClass.simpleName, started)
             }
@@ -441,6 +463,12 @@ class QwenSplitClient(
         id: Int, text: String, isFinal: Boolean, retriesLeft: Int, code: Int, why: String, started: Long,
     ) {
         if (stopped) return
+        if (!isFinal && synchronized(tl) { id == canceledId }) {
+            // 是我们自己取消的半句翻译
+            synchronized(tl) { inFlight = false }
+            pump()
+            return
+        }
         log(
             "翻译 #$id 失败（${if (isFinal) "整句" else "半句"}，HTTP $code，" +
                 "${SystemClock.elapsedRealtime() - started} 毫秒）：$why"
@@ -551,7 +579,6 @@ class QwenSplitClient(
             "https://dashscope-intl.aliyuncs.com",
         )
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
-        private const val PING_SECONDS = 8L
         private const val SETUP_TIMEOUT_MS = 15_000L
         private const val MAX_FAILURES = 6
         /** 停顿多久算一段话说完（文档建议 400）。 */

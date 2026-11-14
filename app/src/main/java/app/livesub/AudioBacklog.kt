@@ -69,6 +69,91 @@ class AudioBacklog {
 }
 
 /**
+ * 往一条 WebSocket 上发音频，并盯着“排队还没发出去的数据量”：
+ * - 网络慢、发不动时（排队超过约 7 秒的量），新录的音频先放进 backlog，等排队降下来再补发，
+ *   不让排队无限变长；backlog 满了才丢最旧的。
+ * - 连续很久一个字节都没发出去，才认为连接真的卡死，让调用方断开重连。
+ *
+ * 阿里的服务器经常不回 WebSocket 心跳，所以不能靠心跳判断连接死活（会把正常的连接掐断），
+ * 改用这个办法。只在录音线程上调用。
+ */
+class AudioUplink(
+    private val backlog: AudioBacklog,
+    /** 把一块 PCM 包成要发的文本消息。 */
+    private val frame: (ByteArray) -> String,
+    private val log: (String) -> Unit,
+) {
+    private var enqueued = 0L
+    private var lastWritten = 0L
+    private var lastProgressAt = 0L
+    private var holding = false
+    private var maxQueue = 0L
+    private var held = 0
+    private var lastLogAt = 0L
+
+    /** 换了新连接时调用。 */
+    fun reset() {
+        enqueued = 0
+        lastWritten = 0
+        lastProgressAt = 0
+        holding = false
+        maxQueue = 0
+        held = 0
+    }
+
+    /** 发一块音频。返回 false 表示连接卡死，应该断开重连。 */
+    fun send(socket: WebSocket, pcm: ByteArray): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val queue = socket.queueSize()
+        val written = enqueued - queue
+        if (lastProgressAt == 0L || queue == 0L || written > lastWritten) lastProgressAt = now
+        lastWritten = written
+        if (queue > maxQueue) maxQueue = queue
+        if (now - lastProgressAt > STALL_MS) {
+            log("上行卡死：${STALL_MS / 1000} 秒没有发出任何数据（排队 ${queue / 1024} KB），断开重连")
+            return false
+        }
+        if (holding) {
+            if (queue <= LOW_BYTES) holding = false
+        } else if (queue >= HIGH_BYTES) {
+            holding = true
+        }
+        if (holding) {
+            backlog.addPending(pcm)
+            held++
+        } else {
+            for (old in backlog.takePending()) write(socket, old)
+            write(socket, pcm.copyOf())
+        }
+        if (now - lastLogAt >= LOG_EVERY_MS) {
+            // 排队一直接近 0 说明网络跟得上；经常很大说明上传速度不够
+            if (lastLogAt != 0L) {
+                log("上行：最近 10 秒排队最多 ${maxQueue / 1024} KB，因网络慢暂缓发送 ${held / 10.0} 秒音频")
+            }
+            lastLogAt = now
+            maxQueue = 0
+            held = 0
+        }
+        return true
+    }
+
+    private fun write(socket: WebSocket, chunk: ByteArray) {
+        val message = frame(chunk)
+        socket.send(message)
+        enqueued += message.length
+        backlog.noteSent(chunk)
+    }
+
+    companion object {
+        /** 排队超过这么多（约 7 秒的音频）就暂缓发送，降到 LOW 以下再继续。 */
+        private const val HIGH_BYTES = 300L * 1024
+        private const val LOW_BYTES = 40L * 1024
+        private const val STALL_MS = 40_000L
+        private const val LOG_EVERY_MS = 10_000L
+    }
+}
+
+/**
  * 关闭连接：先礼貌地关，1.5 秒后还没关掉就强制断开。
  * 只礼貌关闭的话，服务器不回应时连接会一直挂着，报错还会写进下一次的日志。
  */
