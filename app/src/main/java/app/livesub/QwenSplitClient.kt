@@ -171,7 +171,8 @@ class QwenSplitClient(
                 "turn_detection",
                 JSONObject()
                     .put("type", "server_vad")
-                    .put("threshold", 0.2)
+                    // 文档建议用 0.0（默认 0.2）：更容易把小声、有背景音的说话判定为语音
+                    .put("threshold", 0.0)
                     .put("silence_duration_ms", SILENCE_MS)
             )
         // 不指定 language 时自动识别
@@ -194,7 +195,12 @@ class QwenSplitClient(
         }
         backlog.noteServerActivity()
         val type = msg.optString("type")
-        if (type !in QUIET_TYPES) log("#$gen 收到 $type：${LogStore.clip(raw, 300)}")
+        when (type) {
+            // 服务器判断“有人开始说话 / 说完了”：记下来，方便分清是没听到还是听到了没识别出来
+            "input_audio_buffer.speech_started" -> log("#$gen 服务器检测到开始说话（${msg.optInt("audio_start_ms")} ms）")
+            "input_audio_buffer.speech_stopped" -> log("#$gen 服务器检测到说话结束（${msg.optInt("audio_end_ms")} ms）")
+            else -> if (type !in QUIET_TYPES) log("#$gen 收到 $type：${LogStore.clip(raw, 300)}")
+        }
 
         when (type) {
             "session.created" -> {
@@ -596,7 +602,6 @@ class QwenSplitClient(
             "conversation.item.input_audio_transcription.text",
             "conversation.item.input_audio_transcription.completed",
             "conversation.item.created",
-            "input_audio_buffer.speech_started", "input_audio_buffer.speech_stopped",
             "input_audio_buffer.committed",
         )
     }
