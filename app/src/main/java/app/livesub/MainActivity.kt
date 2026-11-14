@@ -20,6 +20,7 @@ import android.provider.Settings
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -373,9 +374,14 @@ class MainActivity : Activity() {
         val error = ModelDownloader.error
         localModelStatus.setTextColor(getColor(R.color.text_primary))
         when {
+            ModelDownloader.verifying -> {
+                localModelStatus.text = "正在核对文件…"
+                localModelAction.text = "暂停"
+            }
             ModelDownloader.running -> {
                 localModelStatus.text =
-                    "下载中：${ModelDownloader.mb(done)} / $total MB（${done * 100 / LocalAsrModel.totalBytes}%）"
+                    "下载中：${ModelDownloader.mb(done)} / $total MB（${done * 100 / LocalAsrModel.totalBytes}%）" +
+                        "\n请保持本页面打开，切到后台可能被系统暂停"
                 localModelAction.text = "暂停"
             }
             ready -> {
@@ -395,6 +401,12 @@ class MainActivity : Activity() {
                 localModelStatus.text = "未下载（约 $total MB）"
                 localModelAction.text = "下载"
             }
+        }
+        // 下载期间不让屏幕熄灭：熄屏后系统可能暂停下载
+        if (ModelDownloader.running) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         localModelAction.visibility = if (localModelAction.text.isEmpty()) View.GONE else View.VISIBLE
         localModelDelete.visibility =

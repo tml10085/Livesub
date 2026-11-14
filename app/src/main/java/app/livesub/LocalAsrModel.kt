@@ -22,16 +22,29 @@ object LocalAsrModel {
     private const val BASE_URL =
         "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-320ms-int8-2026-06-11/resolve/main/"
 
-    class ModelFile(val name: String, val size: Long) {
-        val url: String get() = BASE_URL + name
-    }
+    /** sha256 用来在下完后核对内容：文件坏了的话识别引擎会直接崩溃，App 拦不住。 */
+    class ModelFile(val name: String, val size: Long, val sha256: String)
 
     val FILES = listOf(
-        ModelFile("encoder.int8.onnx", 657_601_518L),
-        ModelFile("decoder.int8.onnx", 14_978_075L),
-        ModelFile("joiner.int8.onnx", 9_504_438L),
-        ModelFile("tokens.txt", 131_440L),
+        ModelFile(
+            "encoder.int8.onnx", 657_601_518L,
+            "f79c3fcc149f268b54b7d5754bdc2ba5c47c16b1fc70d15728a56f6efbf60ca5",
+        ),
+        ModelFile(
+            "decoder.int8.onnx", 14_978_075L,
+            "19f9c98fc6d0a2c33a65a43b36fdb2e914c26c0aa9764be3aebc502a1e982fb0",
+        ),
+        ModelFile(
+            "joiner.int8.onnx", 9_504_438L,
+            "4101c7c679a0bc30483794b27a059e34e79232aa2068d78d51231a22c8b0d7ce",
+        ),
+        ModelFile(
+            "tokens.txt", 131_440L,
+            "729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a",
+        ),
     )
+
+    const val DOWNLOAD_URL = BASE_URL
 
     val totalBytes: Long = FILES.sumOf { it.size }
 
@@ -39,16 +52,11 @@ object LocalAsrModel {
 
     fun file(context: Context, name: String) = File(dir(context), name)
 
-    fun partFile(context: Context, name: String) = File(dir(context), "$name.part")
-
-    /** 所有文件都下完了（大小完全对得上）。 */
+    /** 所有文件都下完了。文件只有在大小和内容都核对过之后才会改成正式的名字。 */
     fun isReady(context: Context): Boolean = FILES.all { file(context, it.name).length() == it.size }
 
-    /** 已经下了多少字节（含没下完的部分，用于显示进度和断点续传）。 */
-    fun downloadedBytes(context: Context): Long = FILES.sumOf { spec ->
-        val done = file(context, spec.name)
-        if (done.length() == spec.size) spec.size else partFile(context, spec.name).length().coerceAtMost(spec.size)
-    }
+    /** 已经下了多少字节（含没下完的部分，用于显示进度）。 */
+    fun downloadedBytes(context: Context): Long = ModelDownloader.downloadedBytes(dir(context), FILES)
 
     fun delete(context: Context) {
         dir(context).deleteRecursively()
@@ -56,11 +64,16 @@ object LocalAsrModel {
 }
 
 /**
- * 在后台下载本地识别模型，支持断点续传：中途断了、App 被关了，下次接着下。
+ * 在后台下载本地识别模型。
+ * - 断点续传：中途断了、App 被关了，下次接着下；
+ * - 网络抖动时自动接着下，连续多次没有任何进展才报错；
+ * - 每个文件下完后核对 SHA-256，不对就删掉重下。
  * 状态变化时在主线程调用 listener。
  */
 object ModelDownloader {
     @Volatile var running = false
+        private set
+    @Volatile var verifying = false
         private set
     @Volatile var error: String? = null
         private set
@@ -81,17 +94,18 @@ object ModelDownloader {
 
     fun start(context: Context) {
         if (running) return
-        val app = context.applicationContext
+        val dir = LocalAsrModel.dir(context.applicationContext)
         running = true
         cancelled = false
         error = null
         notifyNow()
         Thread({
             try {
-                download(app)
+                downloadAll(dir, LocalAsrModel.DOWNLOAD_URL, LocalAsrModel.FILES)
             } catch (e: Exception) {
                 if (!cancelled) error = describe(e)
             } finally {
+                verifying = false
                 running = false
                 notifyNow()
             }
@@ -102,45 +116,85 @@ object ModelDownloader {
         cancelled = true
     }
 
-    private fun download(context: Context) {
-        val dir = LocalAsrModel.dir(context)
+    fun downloadedBytes(dir: File, files: List<LocalAsrModel.ModelFile>): Long = files.sumOf { spec ->
+        if (File(dir, spec.name).length() == spec.size) {
+            spec.size
+        } else {
+            partFile(dir, spec.name).length().coerceAtMost(spec.size)
+        }
+    }
+
+    private fun partFile(dir: File, name: String) = File(dir, "$name.part")
+
+    /** 下载 files 里还没下完的文件到 dir。出错抛异常；被取消时直接返回。 */
+    internal fun downloadAll(dir: File, baseUrl: String, files: List<LocalAsrModel.ModelFile>) {
         dir.mkdirs()
-        val remaining = LocalAsrModel.totalBytes - LocalAsrModel.downloadedBytes(context)
+        val remaining = files.sumOf { it.size } - downloadedBytes(dir, files)
         if (dir.usableSpace < remaining + SPACE_MARGIN) {
             throw IllegalStateException(
                 "手机存储空间不够：还需要约 ${mb(remaining + SPACE_MARGIN)} MB，现在只剩 ${mb(dir.usableSpace)} MB"
             )
         }
-        for (spec in LocalAsrModel.FILES) {
+        for (spec in files) {
             if (cancelled) return
-            val done = LocalAsrModel.file(context, spec.name)
+            val done = File(dir, spec.name)
             if (done.length() == spec.size) continue
             done.delete()
-            val part = LocalAsrModel.partFile(context, spec.name)
-            if (part.length() > spec.size) part.delete()
-            if (part.length() < spec.size) downloadFile(spec, part)
-            if (cancelled) return
-            if (part.length() != spec.size) {
+            val part = partFile(dir, spec.name)
+            var badHashes = 0
+            while (true) {
+                if (part.length() > spec.size) part.delete()
+                fetch(baseUrl + spec.name, spec, part)
+                if (cancelled) return
+                verifying = true
+                notifyNow()
+                val ok = sha256(part) == spec.sha256
+                verifying = false
+                if (ok) break
                 part.delete()
-                throw IllegalStateException("${spec.name} 大小不对，已删除，请重新下载")
+                if (++badHashes >= 2) throw IllegalStateException("${spec.name} 下载下来的内容不对，请换个网络再试")
             }
             if (!part.renameTo(done)) throw IllegalStateException("无法保存 ${spec.name}")
+            notifyNow()
         }
     }
 
-    private fun downloadFile(spec: LocalAsrModel.ModelFile, part: File) {
+    /** 把 part 下到 spec.size 为止。网络出错时接着下；连续 MAX_STALLS 次一点进展都没有才放弃。 */
+    private fun fetch(url: String, spec: LocalAsrModel.ModelFile, part: File) {
+        var stalls = 0
+        while (part.length() < spec.size && !cancelled) {
+            val before = part.length()
+            try {
+                fetchOnce(url, part)
+                if (part.length() > spec.size) throw IllegalStateException("${spec.name} 比预期的大，可能已经更新")
+                if (part.length() < spec.size && part.length() == before) throw java.io.IOException("连接提前结束")
+            } catch (e: java.io.IOException) {
+                if (cancelled) return
+                if (part.length() > before) stalls = 0 else stalls++
+                if (stalls >= MAX_STALLS) throw e
+                try {
+                    Thread.sleep(RETRY_DELAY_MS)
+                } catch (ie: InterruptedException) {
+                    return
+                }
+            }
+        }
+    }
+
+    private fun fetchOnce(url: String, part: File) {
         val offset = part.length()
         val request = Request.Builder()
-            .url(spec.url)
+            .url(url)
             .apply { if (offset > 0) header("Range", "bytes=$offset-") }
             .build()
         client.newCall(request).execute().use { response ->
             val append = when (response.code) {
                 206 -> true
                 200 -> false // 服务器不支持续传：从头下
+                in 500..599, 429 -> throw java.io.IOException("服务器暂时不可用（${response.code}）")
                 else -> throw IllegalStateException("服务器返回 ${response.code}")
             }
-            val body = response.body ?: throw IllegalStateException("服务器没有返回内容")
+            val body = response.body ?: throw java.io.IOException("服务器没有返回内容")
             FileOutputStream(part, append).use { out ->
                 val input = body.byteStream()
                 val buffer = ByteArray(64 * 1024)
@@ -154,10 +208,23 @@ object ModelDownloader {
         }
     }
 
+    private fun sha256(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(256 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     private fun describe(e: Exception): String = when {
         TlsCheck.isCertError(e) -> "网络拦截了加密连接（eduroam 等校园网常见），请换个网络"
         e is java.net.UnknownHostException -> "连不上 huggingface.co，请检查网络"
-        e is java.net.SocketTimeoutException -> "网络超时，可以再点一次继续下载"
+        e is java.net.SocketTimeoutException -> "网络超时，点“继续下载”接着下"
         else -> e.message ?: e.javaClass.simpleName
     }
 
@@ -176,4 +243,6 @@ object ModelDownloader {
 
     /** 下完后至少留出的空间，免得把手机塞满。 */
     private const val SPACE_MARGIN = 200L * 1024 * 1024
+    private const val MAX_STALLS = 5
+    private const val RETRY_DELAY_MS = 2000L
 }
