@@ -8,7 +8,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
-import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.MotionEvent
@@ -112,9 +111,8 @@ class SubtitleOverlay(
         original.setTextColor(0xFFB8C4D0.toInt())
         original.textSize = textSizeSp * 0.68f
         if (transparent) original.setShadowLayer(shadowRadius, 0f, 1f, Color.BLACK)
-        // 原文只占一行，超长时省略前面、保留最新说的部分，把位置留给中文
-        original.setSingleLine(true)
-        original.ellipsize = TextUtils.TruncateAt.START
+        // 原文最多两行，超长时去掉前面、保留最新说的部分（见 setTail），把位置留给中文
+        original.maxLines = SIDE_MAX_LINES
         original.setPadding(0, 0, textEnd, (2 * dp).toInt())
         original.visibility = if (prefs.showOriginal) View.VISIBLE else View.GONE
         content.addView(original)
@@ -127,8 +125,8 @@ class SubtitleOverlay(
         // 右边多留一点，避免文字被右下角手柄挡住
         translation.setPadding(0, 0, (20 * dp).toInt(), 0)
         translation.isVerticalScrollBarEnabled = false
-        // 文字贴底：字幕条比文字高时文字在下方，装不下时系统也会优先显示最后几行
-        translation.gravity = Gravity.BOTTOM or Gravity.START
+        // 文字贴顶：紧跟在原文下面，字幕条比文字高时空白留在下方；装不下时由 scrollToEnd 滚到最后几行
+        translation.gravity = Gravity.TOP or Gravity.START
         translation.text = "等待有人说话…"
         // 占满剩余高度：手动调过高度后，字幕区跟着变大变小
         content.addView(translation, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -136,8 +134,7 @@ class SubtitleOverlay(
         live.setTextColor(0xFF8FD3FF.toInt())
         live.textSize = textSizeSp * 0.68f
         if (transparent) live.setShadowLayer(shadowRadius, 0f, 1f, Color.BLACK)
-        live.setSingleLine(true)
-        live.ellipsize = TextUtils.TruncateAt.START
+        live.maxLines = SIDE_MAX_LINES
         live.setPadding(0, (3 * dp).toInt(), (20 * dp).toInt(), 0)
         live.visibility = View.GONE
         content.addView(live)
@@ -145,8 +142,7 @@ class SubtitleOverlay(
         liveTranslation.setTextColor(0xFF8FD3FF.toInt())
         liveTranslation.textSize = textSizeSp * 0.82f
         liveTranslation.setShadowLayer(shadowRadius, 0f, 1f, Color.BLACK)
-        liveTranslation.setSingleLine(true)
-        liveTranslation.ellipsize = TextUtils.TruncateAt.START
+        liveTranslation.maxLines = SIDE_MAX_LINES
         liveTranslation.setPadding(0, 0, (20 * dp).toInt(), 0)
         liveTranslation.visibility = View.GONE
         content.addView(liveTranslation)
@@ -284,7 +280,7 @@ class SubtitleOverlay(
     }
 
     fun setOriginal(text: String) {
-        original.text = text.takeLast(150)
+        setTail(original, text.takeLast(150))
     }
 
     /** “正在说”的原文；空字符串 = 收起这一行。设置里关掉“显示原文”时不显示。 */
@@ -292,8 +288,8 @@ class SubtitleOverlay(
         if (text.isEmpty() || !prefs.showOriginal) {
             live.visibility = View.GONE
         } else {
-            live.text = "▸ " + text.takeLast(150)
             live.visibility = View.VISIBLE
+            setTail(live, text.takeLast(150), "▸ ")
         }
     }
 
@@ -302,8 +298,8 @@ class SubtitleOverlay(
         if (text.isEmpty()) {
             liveTranslation.visibility = View.GONE
         } else {
-            liveTranslation.text = "▸ " + text.takeLast(80)
             liveTranslation.visibility = View.VISIBLE
+            setTail(liveTranslation, text.takeLast(80), "▸ ")
         }
     }
 
@@ -325,6 +321,38 @@ class SubtitleOverlay(
             translation.text = sb
         }
         scrollToEnd()
+    }
+
+    /**
+     * 显示 text 的结尾部分：行数超过上限时去掉前面的字，直到放得下，保留最新说的内容。
+     * （系统自带的“省略前面”只支持单行。）prefix 是每次都保留在最前面的标记。
+     */
+    private fun setTail(view: TextView, text: String, prefix: String = "") {
+        view.text = prefix + text
+        // 宽度已经确定时，文字一设好就排好版了，可以马上截；第一次显示时还没排版，等排好再截
+        if (!trimToTail(view, prefix)) view.post { trimToTail(view, prefix) }
+    }
+
+    /** 返回 false = 还没排版，没法判断。 */
+    private fun trimToTail(view: TextView, prefix: String): Boolean {
+        val first = view.layout ?: return false
+        if (first.lineCount <= SIDE_MAX_LINES) return true
+        // 先按字的宽度估算：从结尾往前数，取大约能填满这几行的字（留一点余量给换行造成的空隙）
+        val body = view.text.toString().removePrefix(prefix)
+        val room = first.width * SIDE_MAX_LINES * 0.88f - view.paint.measureText("$prefix…")
+        val keep = view.paint.breakText(body, false, room, null)
+        view.text = prefix + "…" + body.takeLast(keep)
+        // 估算偶尔还会多出一行：再按行去掉放不下的部分
+        repeat(3) {
+            val layout = view.layout ?: return true
+            val lines = layout.lineCount
+            val shown = view.text
+            if (lines <= SIDE_MAX_LINES) return true
+            val cut = (layout.getLineStart(lines - SIDE_MAX_LINES) + prefix.length + 1)
+                .coerceIn(prefix.length + 1, shown.length)
+            view.text = prefix + "…" + shown.subSequence(cut, shown.length)
+        }
+        return true
     }
 
     /** 字幕条调小、装不下全部文字时，滚到最后，始终显示最新的内容。 */
@@ -394,6 +422,9 @@ class SubtitleOverlay(
         private const val DIM_ALPHA = 0.3f
 
         /** 字幕条的背景：深色圆角；不是全透明时加一圈很淡的描边，在暗画面上也能看出边界。设置页的预览也用它。 */
+        /** 原文、“正在说”和临时译文各自最多占几行。 */
+        private const val SIDE_MAX_LINES = 2
+
         fun barBackground(alpha: Int, density: Float): GradientDrawable = GradientDrawable().apply {
             setColor(Color.argb(alpha, 0x10, 0x12, 0x15))
             cornerRadius = 16 * density

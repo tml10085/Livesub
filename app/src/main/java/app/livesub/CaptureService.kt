@@ -322,7 +322,7 @@ class CaptureService : Service(), Translator.Listener {
     override fun onInput(text: String) {
         main.post {
             source.add(text)
-            overlay?.setOriginal(source.latest(60))
+            overlay?.setOriginal(source.latest(120))
         }
     }
 
@@ -341,7 +341,7 @@ class CaptureService : Service(), Translator.Listener {
     override fun onInputPreview(text: String) {
         main.post {
             source.setPreview(text)
-            overlay?.setOriginal(source.latest(60))
+            overlay?.setOriginal(source.latest(120))
         }
     }
 
@@ -476,7 +476,7 @@ class CaptureService : Service(), Translator.Listener {
             return
         }
         fresh.setStatus(lastStatus)
-        fresh.setOriginal(source.latest(60))
+        fresh.setOriginal(source.latest(120))
         fresh.setLive(liveText)
         fresh.setLiveTranslation(liveTranslation)
         if (translated.previous.isNotEmpty() || translated.currentText.isNotEmpty()) {
