@@ -179,15 +179,12 @@ class QwenLiveClient(
         if (voiceLayout == 0 || voiceLayout == 2) session.put("voice", VOICE)
         val audioConfig = JSONObject()
         if (voiceLayout == 1 || voiceLayout == 2) audioConfig.put("output", JSONObject().put("voice", VOICE))
-        if (isNewGen && (audioConfig.length() > 0 || opus)) {
-            // 同时写上文档里的默认断句方式，免得只发 output 或 format 时把 input 的默认设置覆盖掉
-            val input = JSONObject().put(
-                "turn_detection",
-                JSONObject().put("type", "speaker_detection").put("threshold", 0.5)
+        // qwen3.8：上传格式写在 audio.input.format。断句方式不再显式设置，用服务器默认的
+        // （10 月 22 日效果好的版本就没设；显式设置可能改变服务器断句，出字变得又大又慢）
+        if (isNewGen && opus) {
+            audioConfig.put(
+                "input", JSONObject().put("format", JSONObject().put("type", "opus").put("sample_rate", 16000))
             )
-            // qwen3.8：上传格式写在 audio.input.format
-            if (opus) input.put("format", JSONObject().put("type", "opus").put("sample_rate", 16000))
-            audioConfig.put("input", input)
         }
         if (audioConfig.length() > 0) session.put("audio", audioConfig)
         if (isNewGen) {
@@ -222,7 +219,9 @@ class QwenLiveClient(
         }
         audio.backlog.noteServerActivity()
         val type = msg.optString("type")
-        if (type !in QUIET_TYPES) log("#$gen 收到 $type：${LogStore.clip(raw, 300)}")
+        // 会话配置完整记下来，方便核对服务器实际用的断句参数
+        val clip = if (type == "session.created" || type == "session.updated") 2000 else 300
+        if (type !in QUIET_TYPES) log("#$gen 收到 $type：${LogStore.clip(raw, clip)}")
         if (type == "input_audio_buffer.speech_stopped" && msg.has("audio_end_ms")) {
             // 服务器在它收到的声音里第几毫秒判定说完；和已经交出去的声音比，就知道它落后多少（含判定说完要等的静音）
             val end = msg.optLong("audio_end_ms")
