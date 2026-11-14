@@ -102,6 +102,8 @@ class LocalAsrClient(
         var statDecodeMs = 0L
         var statDroppedMs = 0L
         var statSince = SystemClock.elapsedRealtime()
+        var statGain = 1f
+        var envelope = INITIAL_ENVELOPE
 
         while (running) {
             val pcm = try {
@@ -117,10 +119,22 @@ class LocalAsrClient(
 
             val count = pcm.size / 2
             if (samples.size != count) samples = FloatArray(count)
+            var peak = 0f
             for (i in 0 until count) {
                 val s = (pcm[2 * i + 1].toInt() shl 8) or (pcm[2 * i].toInt() and 0xFF)
-                samples[i] = s.toShort() / 32768f
+                val v = s.toShort() / 32768f
+                samples[i] = v
+                val a = if (v < 0) -v else v
+                if (a > peak) peak = a
             }
+            // 自动音量：手机媒体音量开得小时录到的声音也很小，模型会丢音节。
+            // 跟踪最近的最大音量（约 20 秒慢慢回落），把它放大到合适的水平；纯底噪不放大太多。
+            envelope = maxOf(peak, envelope * ENVELOPE_DECAY, MIN_ENVELOPE)
+            val gain = (TARGET_PEAK / envelope).coerceIn(1f, MAX_GAIN)
+            if (gain > 1.05f) {
+                for (i in 0 until count) samples[i] = (samples[i] * gain).coerceIn(-1f, 1f)
+            }
+            statGain = gain
 
             val t0 = SystemClock.elapsedRealtime()
             stream.acceptWaveform(samples, SAMPLE_RATE)
@@ -133,6 +147,7 @@ class LocalAsrClient(
 
             if (endpoint) {
                 if (text.isNotEmpty()) {
+                    log("原文：$text")
                     listener.onInputPreview("")
                     listener.onInput("$text ")
                 }
@@ -147,6 +162,7 @@ class LocalAsrClient(
                 val load = if (statAudioMs > 0) statDecodeMs * 100 / statAudioMs else 0
                 log(
                     "本地识别：${statAudioMs / 1000} 秒声音用了 ${statDecodeMs / 100 / 10.0} 秒算完（占 $load%）" +
+                        "，音量放大 ${(statGain * 10).toInt() / 10.0} 倍" +
                         if (statDroppedMs > 0) "，算不过来丢掉了 ${statDroppedMs / 100 / 10.0} 秒" else ""
                 )
                 statAudioMs = 0
@@ -199,6 +215,14 @@ class LocalAsrClient(
         /** 最多积压约 3 秒（每块 100 ms）。 */
         private const val MAX_QUEUE = 30
         private const val STAT_INTERVAL_MS = 10_000L
+        /** 放大后的目标峰值（满量程为 1）。 */
+        private const val TARGET_PEAK = 0.3f
+        private const val MAX_GAIN = 30f
+        /** 低于这个水平当作底噪，不再继续放大。 */
+        private const val MIN_ENVELOPE = TARGET_PEAK / MAX_GAIN
+        private const val INITIAL_ENVELOPE = 0.05f
+        /** 每 100 ms 回落一点：约 20 秒降到三分之一。 */
+        private const val ENVELOPE_DECAY = 0.9945f
         private val SPACES = Regex("\\s+")
     }
 }
