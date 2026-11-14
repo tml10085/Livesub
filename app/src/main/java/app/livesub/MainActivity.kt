@@ -7,6 +7,8 @@ import android.app.AppOpsManager
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -50,6 +52,10 @@ class MainActivity : Activity() {
     private lateinit var statusDetail: TextView
     private lateinit var helpText: TextView
     private lateinit var helpToggle: TextView
+    private lateinit var summary: TextView
+    private lateinit var previewBubble: View
+    private lateinit var previewOriginal: TextView
+    private lateinit var previewTranslation: TextView
     private var overlayCheckSkipped = false
     private var keyVisible = false
     /** 输入框里现在显示的是哪个服务商的 Key。 */
@@ -81,6 +87,10 @@ class MainActivity : Activity() {
         statusDetail = findViewById(R.id.statusDetail)
         helpText = findViewById(R.id.helpText)
         helpToggle = findViewById(R.id.helpToggle)
+        summary = findViewById(R.id.summary)
+        previewBubble = findViewById(R.id.previewBubble)
+        previewOriginal = findViewById(R.id.previewOriginal)
+        previewTranslation = findViewById(R.id.previewTranslation)
 
         langSpinner.adapter = adapter(Prefs.LANG_LABELS)
         sizeSpinner.adapter = adapter(Prefs.SIZE_LABELS)
@@ -112,6 +122,22 @@ class MainActivity : Activity() {
         colorSpinner.setSelection(prefs.textColorIndex)
         originalSwitch.isChecked = prefs.showOriginal
         logSwitch.isChecked = prefs.saveLogs
+
+        // 改任何一项都马上刷新摘要和字幕预览
+        val onChange = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                refreshSummary()
+                refreshPreview()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        for (s in listOf(langSpinner, sourceSpinner, modelSpinner, sizeSpinner, opacitySpinner, colorSpinner)) {
+            s.onItemSelectedListener = onChange
+        }
+        originalSwitch.setOnCheckedChangeListener { _, _ -> refreshPreview() }
+        refreshSummary()
+        refreshPreview()
 
         showKey.setOnClickListener { toggleKeyVisible() }
         findViewById<TextView>(R.id.getKey).setOnClickListener {
@@ -146,7 +172,6 @@ class MainActivity : Activity() {
         helpToggle.setOnClickListener {
             val show = helpText.visibility != View.VISIBLE
             helpText.visibility = if (show) View.VISIBLE else View.GONE
-            helpToggle.text = if (show) "使用说明 ▴" else "使用说明 ▾"
         }
     }
 
@@ -171,6 +196,7 @@ class MainActivity : Activity() {
         prefs.provider = provider
         keyEdit.setText(prefs.activeKey)
         applyProviderUi(provider)
+        refreshSummary()
     }
 
     private fun storeShownKey() {
@@ -198,7 +224,39 @@ class MainActivity : Activity() {
     }
 
     private fun adapter(items: Array<String>) =
-        ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, items)
+        ArrayAdapter(this, R.layout.item_spinner, items).apply {
+            setDropDownViewResource(R.layout.item_spinner_dropdown)
+        }
+
+    /** 开始按钮上方的一行：当前会用什么服务、从什么语言翻译成什么语言。 */
+    private fun refreshSummary() {
+        val service = when (shownProvider) {
+            Prefs.PROVIDER_QWEN_SPLIT -> "阿里快速字幕"
+            Prefs.PROVIDER_QWEN -> "通义千问 " + Prefs.QWEN_MODEL_LABELS[modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)]
+                .substringBefore("（")
+            else -> "Gemini"
+        }
+        // 只有快速字幕和 Qwen3.5 能指定视频语言，其余总是自动识别
+        val sourceIndex = sourceSpinner.selectedItemPosition.coerceIn(Prefs.SOURCE_LANG_LABELS.indices)
+        val source = if (Prefs.usesQwenKey(shownProvider)) Prefs.SOURCE_LANG_LABELS[sourceIndex] else "自动识别"
+        val target = Prefs.LANG_LABELS[langSpinner.selectedItemPosition.coerceIn(Prefs.LANG_LABELS.indices)]
+        summary.text = "$service · $source → $target"
+    }
+
+    /** 按当前选的字号、背景、颜色刷新字幕预览。 */
+    private fun refreshPreview() {
+        val alpha = Prefs.BACKGROUNDS[opacitySpinner.selectedItemPosition.coerceIn(Prefs.BACKGROUNDS.indices)]
+        val size = Prefs.SIZES[sizeSpinner.selectedItemPosition.coerceIn(Prefs.SIZES.indices)]
+        val color = Prefs.TEXT_COLORS[colorSpinner.selectedItemPosition.coerceIn(Prefs.TEXT_COLORS.indices)]
+        val transparent = alpha < 0x80
+        previewBubble.background = SubtitleOverlay.barBackground(alpha, resources.displayMetrics.density)
+        previewTranslation.setTextColor(color)
+        previewTranslation.textSize = size
+        previewTranslation.setShadowLayer(if (transparent) 6f else 4f, 0f, 1f, Color.BLACK)
+        previewOriginal.textSize = size * 0.68f
+        previewOriginal.setShadowLayer(if (transparent) 6f else 0f, 0f, 1f, Color.BLACK)
+        previewOriginal.visibility = if (originalSwitch.isChecked) View.VISIBLE else View.GONE
+    }
 
     private fun refreshStatus() {
         val running = CaptureService.running
@@ -207,14 +265,17 @@ class MainActivity : Activity() {
             running -> {
                 statusPill.text = "● 运行中"
                 statusPill.setTextColor(getColor(R.color.success))
+                statusPill.backgroundTintList = ColorStateList.valueOf(getColor(R.color.success_soft))
             }
             err != null -> {
                 statusPill.text = "● 已停止"
                 statusPill.setTextColor(getColor(R.color.danger))
+                statusPill.backgroundTintList = ColorStateList.valueOf(getColor(R.color.danger_soft))
             }
             else -> {
-                statusPill.text = "○ 未运行"
+                statusPill.text = "未运行"
                 statusPill.setTextColor(getColor(R.color.text_secondary))
+                statusPill.backgroundTintList = ColorStateList.valueOf(getColor(R.color.field))
             }
         }
         if (!running && err != null) {

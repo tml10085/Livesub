@@ -1,11 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#101215</color>
-    <color name="card">#1B1E23</color>
-    <color name="field">#262A31</color>
-    <color name="text_primary">#ECEFF3</color>
-    <color name="text_secondary">#9AA3AF</color>
-    <color name="accent">#5B8CFF</color>
+    <color name="bg">#0E1014</color>
+    <color name="card">#181B21</color>
+    <color name="field">#232730</color>
+    <color name="divider">#262A33</color>
+    <color name="text_primary">#ECEFF4</color>
+    <color name="text_secondary">#99A2B2</color>
+    <color name="accent">#7AA2FF</color>
+    <color name="accent_soft">#1D2740</color>
     <color name="danger">#FF6369</color>
+    <color name="danger_soft">#3A1E20</color>
     <color name="success">#3DD68C</color>
+    <color name="success_soft">#16301F</color>
+    <color name="brand_start">#4FA8FF</color>
+    <color name="brand_end">#3D4FD0</color>
 </resources>

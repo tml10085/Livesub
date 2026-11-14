@@ -1,11 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#F4F5F7</color>
+    <color name="bg">#F3F5F9</color>
     <color name="card">#FFFFFF</color>
-    <color name="field">#F0F2F5</color>
-    <color name="text_primary">#1B1D21</color>
-    <color name="text_secondary">#6B7280</color>
-    <color name="accent">#2F6BFF</color>
+    <color name="field">#EEF1F6</color>
+    <color name="divider">#E9ECF1</color>
+    <color name="text_primary">#171A21</color>
+    <color name="text_secondary">#687083</color>
+    <color name="accent">#3A6BF0</color>
+    <color name="accent_soft">#E6EDFF</color>
     <color name="danger">#E5484D</color>
+    <color name="danger_soft">#FDECEC</color>
     <color name="success">#1F9D63</color>
+    <color name="success_soft">#E3F6EC</color>
+    <!-- 主按钮渐变，和图标的星空渐变一致 -->
+    <color name="brand_start">#4FA8FF</color>
+    <color name="brand_end">#3D4FD0</color>
 </resources>

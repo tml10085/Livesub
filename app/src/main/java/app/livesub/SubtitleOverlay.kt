@@ -41,6 +41,9 @@ class SubtitleOverlay(
     private val original = TextView(context)
     private val translation = TextView(context)
     private var shown = false
+    private var closeButton: View? = null
+    /** 几秒没碰字幕条后，把状态行和按钮变淡。要在 init 之前声明，init 里会用到。 */
+    private val dim = Runnable { setControlsAlpha(DIM_ALPHA) }
 
     /** 译文颜色，以及上一句用的暗一点的同色。 */
     private val textColor = prefs.textColor
@@ -62,10 +65,7 @@ class SubtitleOverlay(
         // 背景越透明，文字阴影越重，保证在亮色画面上也看得清
         val transparent = prefs.backgroundAlpha < 0x80
         val shadowRadius = if (transparent) 6f else 4f
-        frame.background = GradientDrawable().apply {
-            setColor(Color.argb(prefs.backgroundAlpha, 0x10, 0x12, 0x15))
-            cornerRadius = 16 * dp
-        }
+        frame.background = barBackground(prefs.backgroundAlpha, dp)
         content.orientation = LinearLayout.VERTICAL
         content.setPadding(pad, pad / 3, pad / 2, pad)
         frame.addView(
@@ -79,7 +79,7 @@ class SubtitleOverlay(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        status.setTextColor(0xFF9E9E9E.toInt())
+        status.setTextColor(0xFFB4BAC4.toInt())
         status.textSize = 11f
         status.setSingleLine(true)
         if (transparent) status.setShadowLayer(4f, 0f, 1f, Color.BLACK)
@@ -98,6 +98,7 @@ class SubtitleOverlay(
             minHeight = (32 * dp).toInt()
             setOnClickListener { onClose() }
         }
+        closeButton = close
         topRow.addView(close)
         content.addView(topRow)
 
@@ -139,6 +140,7 @@ class SubtitleOverlay(
         )
 
         params.gravity = Gravity.TOP or Gravity.START
+        wake()
         setupMove()
         setupResize()
     }
@@ -153,6 +155,7 @@ class SubtitleOverlay(
         frame.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    wake()
                     startX = params.x
                     startY = params.y
                     touchX = event.rawX
@@ -185,6 +188,7 @@ class SubtitleOverlay(
         handle.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    wake()
                     startW = params.width
                     startH = currentHeight()
                     touchX = event.rawX
@@ -236,7 +240,32 @@ class SubtitleOverlay(
     }
 
     fun setStatus(text: String) {
-        status.text = text
+        // 开头的圆点按状态上色：正常聆听是绿色，其他（连接中、重连、报错）是黄色并把控件点亮
+        val listening = text.startsWith("●")
+        val shown = if (listening) text else "● $text"
+        status.text = SpannableStringBuilder(shown).apply {
+            setSpan(
+                ForegroundColorSpan(if (listening) 0xFF3DD68C.toInt() else 0xFFFFC53D.toInt()),
+                0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        if (!listening) wake()
+    }
+
+    /**
+     * 点亮状态行、关闭按钮和调整手柄；几秒没碰就变淡，看视频时少一点干扰。
+     * 只是变淡不是隐藏，位置不变，随时可以点。
+     */
+    private fun wake() {
+        frame.removeCallbacks(dim)
+        setControlsAlpha(1f)
+        frame.postDelayed(dim, DIM_AFTER_MS)
+    }
+
+    private fun setControlsAlpha(alpha: Float) {
+        for (v in listOfNotNull(status, closeButton, handle)) {
+            v.animate().alpha(alpha).setDuration(250).start()
+        }
     }
 
     fun setOriginal(text: String) {
@@ -320,4 +349,16 @@ class SubtitleOverlay(
 
     private fun minWidth() = (160 * dp).toInt()
     private fun minHeight() = (72 * dp).toInt()
+
+    companion object {
+        private const val DIM_AFTER_MS = 4000L
+        private const val DIM_ALPHA = 0.3f
+
+        /** 字幕条的背景：深色圆角；不是全透明时加一圈很淡的描边，在暗画面上也能看出边界。设置页的预览也用它。 */
+        fun barBackground(alpha: Int, density: Float): GradientDrawable = GradientDrawable().apply {
+            setColor(Color.argb(alpha, 0x10, 0x12, 0x15))
+            cornerRadius = 16 * density
+            if (alpha > 0) setStroke(maxOf(1, density.toInt()), Color.argb(minOf(alpha, 0x33), 0xFF, 0xFF, 0xFF))
+        }
+    }
 }
