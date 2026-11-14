@@ -68,11 +68,14 @@ class CaptureService : Service(), Translator.Listener {
         val provider = prefs.provider
         val qwen = provider == Prefs.PROVIDER_QWEN
         val split = provider == Prefs.PROVIDER_QWEN_SPLIT
+        val local = provider == Prefs.PROVIDER_QWEN_LOCAL
         val sourceLabel = Prefs.SOURCE_LANG_LABELS[prefs.sourceLangIndex]
         LogStore.startSession(
             this, prefs.saveLogs, prefs.activeKey,
             listOf(
                 when {
+                    local -> "服务：通义千问 + 本地原文 · 翻译：${prefs.qwenModel} · 原文：${LocalAsrModel.NAME}（手机本地）" +
+                        " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
                     split -> "服务：通义千问 + 实时原文 · 翻译：${prefs.qwenModel} · 原文：${QwenAsrClient.ASR_MODEL}" +
                         " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
                     qwen -> "服务：通义千问 · 模型：${prefs.qwenModel} · 地域：${prefs.qwenRegionLabel}" +
@@ -81,7 +84,7 @@ class CaptureService : Service(), Translator.Listener {
                 },
                 "目标语言：${prefs.langLabel} (${
                     when {
-                        qwen || split -> prefs.qwenLangCode
+                        qwen || split || local -> prefs.qwenLangCode
                         else -> prefs.langCode
                     }
                 })",
@@ -112,11 +115,15 @@ class CaptureService : Service(), Translator.Listener {
                             "（小米：应用设置 → 权限管理 → 其他权限 → 显示悬浮窗）"
                     )
                 }
-                lastStatus = if (qwen || split) "正在连接阿里云…" else "正在连接 Gemini…"
+                lastStatus = if (qwen || split || local) "正在连接阿里云…" else "正在连接 Gemini…"
                 it.setStatus(lastStatus)
                 overlayScreen = currentScreen()
             }
             translator = when {
+                local -> HybridClient(
+                    prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
+                    prefs.sourceLangCode, this
+                ) { l -> LocalAsrClient(this, prefs.sourceLangCode, l) }
                 split -> HybridClient(
                     prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
                     prefs.sourceLangCode, this

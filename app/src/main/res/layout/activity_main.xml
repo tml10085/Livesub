@@ -144,6 +144,19 @@
                         android:text="原文边说边出，译文又快又准（推荐）" />
                 </LinearLayout>
 
+                <LinearLayout
+                    android:id="@+id/providerLocal"
+                    style="@style/Choice">
+
+                    <TextView
+                        style="@style/ChoiceTitle"
+                        android:text="阿里 通义千问 + 本地原文（实验）" />
+
+                    <TextView
+                        style="@style/Hint"
+                        android:text="原文在手机上识别，不联网、零延迟；需先下载约 650 MB 模型" />
+                </LinearLayout>
+
             </LinearLayout>
 
             <LinearLayout style="@style/Card">
@@ -357,7 +370,7 @@
 
                 <TextView
                     style="@style/Hint"
-                    android:text="两种通义千问方式共用这一个 Key，以 sk- 开头。" />
+                    android:text="所有通义千问方式共用这一个 Key，以 sk- 开头。" />
 
                 <EditText
                     android:id="@+id/qwenKey"
@@ -434,7 +447,54 @@
                     style="@style/Hint"
                     android:layout_marginTop="4dp"
                     android:layout_marginBottom="4dp"
-                    android:text="两种通义千问方式都用这里选的模型翻译。Qwen3.8 译文最准；连不上时可以换另一个试试。" />
+                    android:text="所有通义千问方式都用这里选的模型翻译。Qwen3.8 译文最准；连不上时可以换另一个试试。" />
+
+            </LinearLayout>
+
+            <LinearLayout
+                style="@style/Card"
+                android:paddingBottom="12dp">
+
+                <TextView
+                    style="@style/CardTitle"
+                    android:text="本地原文识别模型" />
+
+                <TextView
+                    style="@style/Hint"
+                    android:text="@string/hint_local_model" />
+
+                <TextView
+                    android:id="@+id/localModelStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/localModelAction"
+                        style="@style/TextButton"
+                        android:paddingEnd="16dp"
+                        android:text="下载" />
+
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1" />
+
+                    <TextView
+                        android:id="@+id/localModelDelete"
+                        style="@style/TextButton"
+                        android:paddingStart="16dp"
+                        android:text="删除模型"
+                        android:textColor="@color/danger" />
+                </LinearLayout>
 
             </LinearLayout>
 

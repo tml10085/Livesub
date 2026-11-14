@@ -2,11 +2,12 @@
 
 一个很小的安卓 App：捕获手机里正在播放的视频/直播声音，实时发给同声传译模型，把译文显示成浮在屏幕上的字幕。源语言自动识别，默认翻译成简体中文。
 
-可选三种翻译方式（Gemini 和阿里各自保存 Key，阿里的两种共用一个 Key）：
+可选四种翻译方式（Gemini 和阿里各自保存 Key，阿里的几种共用一个 Key）：
 
 - **Google Gemini**：Live Translate（`gemini-3.5-live-translate-preview`），70 多种语言。「视频语言」只作为原文识别的语言提示，翻译的源语言总是自动识别。
 - **阿里 通义千问 Qwen**：实时音视频翻译（`qwen3.8-livetranslate-flash-realtime` 或 `qwen3.5-livetranslate-flash-realtime`），60 种语言。地域可选中国大陆（北京）或国际（新加坡），Key 要和地域对应。只请求文字输出，不回传译文语音。「视频语言」只对 Qwen3.5 生效。
 - **阿里 通义千问 + 实时原文**（推荐）：同时连两路。实时语音识别（`qwen3-asr-flash-realtime`）负责原文，说话的同时逐字出现；通义千问同传（上面选的模型）负责译文，一句说完很快给出准确的整句。原文这一路出问题时自动改用同传自己的原文，翻译不受影响。
+- **阿里 通义千问 + 本地原文**（实验）：译文同上；原文由手机上的本地模型 NVIDIA Nemotron 3.5 ASR Streaming 0.6B（int8，经 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 运行）逐字识别，不联网、几乎没有延迟，也少了一路上传。日、韩、英等 26 种语言，中文效果一般。模型约 650 MB，在「翻译服务与 Key」里从 huggingface.co 下载，支持断点续传。只支持 64 位 ARM 手机。
 
 断线或换连接时，录到的声音会先存着（最多约 4–5 秒），连上后补发。网络慢时按网速逐块发送，连接里最多排约 2 秒的声音，宁可丢掉一点旧声音，也不让字幕越拖越晚；连续 10 秒追不上就换一条新连接。
 
@@ -35,6 +36,7 @@
 ## 限制
 
 - 需要 Android 10 及以上。
+- 本地原文会多耗电、让手机变热；日志里每 10 秒记一次识别占用（10 秒声音用了几秒算完），算不过来时会丢掉旧声音并记下来。
 - 有版权保护（DRM）的视频，以及主动禁止录音的 App，抓不到声音。
 - 翻译期间视频声音会实时发送给所选服务（Google 或阿里云）；API Key 明文保存在手机本地。
 - 流量较大：上传音频约 40 KB/秒（阿里的两种方式压缩后约 4 KB/秒）；用 Gemini 时服务器还会回传译文语音（App 不播放，但接口目前只能这样设置）约 60 KB/秒，合计每小时大约几百 MB，建议连 Wi-Fi 使用。
@@ -51,7 +53,10 @@
 | `GeminiLiveClient.kt` | Gemini 同传连接、断线重连、约 9 分钟自动换连接（带会话续接，保留上下文）、错误提示 |
 | `QwenLiveClient.kt` | 通义千问实时翻译连接、断线重连、错误提示 |
 | `QwenAsrClient.kt` | 实时原文：流式语音识别连接 |
-| `HybridClient.kt` | 混合模式：通义千问同传出译文 + 实时原文 |
+| `HybridClient.kt` | 混合模式：通义千问同传出译文 + 实时原文（云端或本地） |
+| `LocalAsrClient.kt` | 本地原文：在手机上用 Nemotron 流式识别 |
+| `LocalAsrModel.kt` | 本地识别模型的文件清单和下载（断点续传） |
+| `com/k2fsa/sherpa/onnx/` | sherpa-onnx 1.13.3 的 Kotlin 接口（原样拷贝） |
 | `AudioBacklog.kt` | 断线期间暂存音频，按网速逐块发送并控制延迟 |
 | `AliAudio.kt` | 阿里两种连接共用的上传：Opus / PCM 自动选择、小发送缓冲、测量服务器落后多少 |
 | `OpusEncoder.kt` | 用手机自带的编码器把声音压成 Opus |
@@ -60,3 +65,9 @@
 | `LogStore.kt` | 运行日志（后台写入、隐去 API Key、只留最近 10 个） |
 | `SubtitleOverlay.kt` | 悬浮字幕条 |
 | `LineBuffer.kt` | 把逐字返回的文字拼成句子 |
+
+## 第三方组件
+
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 1.13.3（Apache-2.0）：`app/src/main/jniLibs/arm64-v8a/libsherpa-onnx-jni.so` 和 Kotlin 接口。库文件取自 [EyeOpener-Translator](https://github.com/zt-Fang/EyeOpener-Translator)（Apache-2.0）仓库中同版本的官方 Android 构建。
+- [ONNX Runtime](https://github.com/microsoft/onnxruntime)（MIT）：`libonnxruntime.so`。
+- 识别模型 [NVIDIA Nemotron 3.5 ASR Streaming 0.6B](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)（OpenMDW-1.1），使用 sherpa-onnx 作者导出的 [int8 版本](https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-320ms-int8-2026-06-11)。不随 App 分发，由用户在 App 内下载。

@@ -56,6 +56,9 @@ class MainActivity : Activity() {
     private lateinit var qwenKeyEdit: EditText
     private lateinit var regionSpinner: Spinner
     private lateinit var modelSpinner: Spinner
+    private lateinit var localModelStatus: TextView
+    private lateinit var localModelAction: TextView
+    private lateinit var localModelDelete: TextView
 
     // 字幕外观
     private lateinit var sizeSpinner: Spinner
@@ -94,6 +97,7 @@ class MainActivity : Activity() {
         toggleBtn = findViewById(R.id.toggleBtn)
         providerCards = listOf(
             findViewById(R.id.providerGemini), findViewById(R.id.providerQwen), findViewById(R.id.providerSplit),
+            findViewById(R.id.providerLocal),
         )
         sourceSpinner = findViewById(R.id.sourceLang)
         langSpinner = findViewById(R.id.targetLang)
@@ -105,6 +109,9 @@ class MainActivity : Activity() {
         qwenKeyEdit = findViewById(R.id.qwenKey)
         regionSpinner = findViewById(R.id.qwenRegion)
         modelSpinner = findViewById(R.id.qwenModel)
+        localModelStatus = findViewById(R.id.localModelStatus)
+        localModelAction = findViewById(R.id.localModelAction)
+        localModelDelete = findViewById(R.id.localModelDelete)
         sizeSpinner = findViewById(R.id.textSize)
         opacitySpinner = findViewById(R.id.opacity)
         colorSpinner = findViewById(R.id.textColor)
@@ -192,6 +199,24 @@ class MainActivity : Activity() {
             )
         }
 
+        localModelAction.setOnClickListener {
+            if (ModelDownloader.running) ModelDownloader.cancel() else ModelDownloader.start(this)
+            refreshLocalModel()
+        }
+        localModelDelete.setOnClickListener {
+            if (ModelDownloader.running) return@setOnClickListener
+            AlertDialog.Builder(this)
+                .setTitle("删除本地识别模型？")
+                .setMessage("会释放约 ${ModelDownloader.mb(LocalAsrModel.totalBytes)} MB 空间。之后要用「通义千问 + 本地原文」需要重新下载。")
+                .setPositiveButton("删除") { _, _ ->
+                    LocalAsrModel.delete(this)
+                    refreshLocalModel()
+                    refreshHome()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+
         // ---- 字幕外观 ----
         findViewById<View>(R.id.resetOverlay).setOnClickListener {
             Prefs(this).resetOverlayGeometry()
@@ -229,6 +254,11 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         CaptureService.stateListener = { refreshStatus() }
+        ModelDownloader.listener = {
+            refreshLocalModel()
+            refreshHome()
+        }
+        refreshLocalModel()
         refreshStatus()
         refreshPermissions()
         refreshHome()
@@ -237,6 +267,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         CaptureService.stateListener = null
+        ModelDownloader.listener = null
         savePrefs()
     }
 
@@ -282,6 +313,7 @@ class MainActivity : Activity() {
         providerHint.setText(
             when (provider) {
                 Prefs.PROVIDER_QWEN_SPLIT -> R.string.hint_split
+                Prefs.PROVIDER_QWEN_LOCAL -> R.string.hint_local
                 Prefs.PROVIDER_QWEN -> R.string.hint_qwen
                 else -> R.string.hint_standard
             }
@@ -297,6 +329,9 @@ class MainActivity : Activity() {
             Prefs.PROVIDER_QWEN_SPLIT -> "通义千问 " + Prefs.QWEN_MODEL_LABELS[
                 modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
             ].substringBefore("（") + " + 实时原文"
+            Prefs.PROVIDER_QWEN_LOCAL -> "通义千问 " + Prefs.QWEN_MODEL_LABELS[
+                modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
+            ].substringBefore("（") + " + 本地原文"
             Prefs.PROVIDER_QWEN -> "通义千问 " + Prefs.QWEN_MODEL_LABELS[
                 modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
             ].substringBefore("（")
@@ -309,8 +344,16 @@ class MainActivity : Activity() {
 
         // 当前翻译方式要用的 Key 填了没有
         val hasKey = activeKey().isNotEmpty()
-        navServiceValue.text = if (hasKey) "Key 已填写" else "还没填 Key"
-        navServiceValue.setTextColor(getColor(if (hasKey) R.color.text_secondary else R.color.danger))
+        val needModel = provider == Prefs.PROVIDER_QWEN_LOCAL && !LocalAsrModel.isReady(this)
+        navServiceValue.text = when {
+            !hasKey -> "还没填 Key"
+            needModel && ModelDownloader.running -> "模型下载中"
+            needModel -> "还没下载本地模型"
+            else -> "Key 已填写"
+        }
+        navServiceValue.setTextColor(
+            getColor(if (hasKey && !needModel) R.color.text_secondary else R.color.danger)
+        )
 
         navAppearanceValue.text = listOf(
             "字号" + Prefs.SIZE_LABELS[sizeSpinner.selectedItemPosition.coerceIn(Prefs.SIZE_LABELS.indices)],
@@ -320,6 +363,42 @@ class MainActivity : Activity() {
         val missing = missingPermissions()
         navHelpValue.text = if (missing.isEmpty()) "权限已就绪" else "未开启：" + missing.joinToString("、")
         navHelpValue.setTextColor(getColor(if (missing.isEmpty()) R.color.text_secondary else R.color.danger))
+    }
+
+    /** 刷新「本地原文识别模型」卡片：下载进度、按钮文字。 */
+    private fun refreshLocalModel() {
+        val total = ModelDownloader.mb(LocalAsrModel.totalBytes)
+        val ready = LocalAsrModel.isReady(this)
+        val done = LocalAsrModel.downloadedBytes(this)
+        val error = ModelDownloader.error
+        localModelStatus.setTextColor(getColor(R.color.text_primary))
+        when {
+            ModelDownloader.running -> {
+                localModelStatus.text =
+                    "下载中：${ModelDownloader.mb(done)} / $total MB（${done * 100 / LocalAsrModel.totalBytes}%）"
+                localModelAction.text = "暂停"
+            }
+            ready -> {
+                localModelStatus.text = "✓ 已下载（$total MB）"
+                localModelAction.text = ""
+            }
+            error != null -> {
+                localModelStatus.text = "下载失败：$error"
+                localModelStatus.setTextColor(getColor(R.color.danger))
+                localModelAction.text = if (done > 0) "继续下载" else "重新下载"
+            }
+            done > 0 -> {
+                localModelStatus.text = "已暂停：${ModelDownloader.mb(done)} / $total MB"
+                localModelAction.text = "继续下载"
+            }
+            else -> {
+                localModelStatus.text = "未下载（约 $total MB）"
+                localModelAction.text = "下载"
+            }
+        }
+        localModelAction.visibility = if (localModelAction.text.isEmpty()) View.GONE else View.VISIBLE
+        localModelDelete.visibility =
+            if (!ModelDownloader.running && (ready || done > 0)) View.VISIBLE else View.GONE
     }
 
     private fun refreshStatus() {
@@ -488,6 +567,11 @@ class MainActivity : Activity() {
             toast(if (qwen) "请先填写阿里云百炼的 API Key" else "请先填写 Gemini API Key")
             showPage(PAGE_SERVICE)
             (if (qwen) qwenKeyEdit else geminiKeyEdit).requestFocus()
+            return
+        }
+        if (provider == Prefs.PROVIDER_QWEN_LOCAL && !LocalAsrModel.isReady(this)) {
+            toast(if (ModelDownloader.running) "本地识别模型还在下载，请稍等" else "请先下载本地识别模型")
+            showPage(PAGE_SERVICE)
             return
         }
         if (!canShowOverlay() && !overlayCheckSkipped) {

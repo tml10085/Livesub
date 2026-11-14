@@ -155,9 +155,14 @@ class Prefs(context: Context) {
         const val PROVIDER_QWEN = 1
         /** 混合模式：通义千问同传出译文 + 流式识别实时出原文。和通义千问共用 Key、地域和模型。 */
         const val PROVIDER_QWEN_SPLIT = 2
-        val PROVIDER_LABELS = arrayOf("Google Gemini", "阿里 通义千问 Qwen", "阿里 通义千问 + 实时原文")
+        /** 实验：通义千问同传出译文 + 手机本地模型出原文。 */
+        const val PROVIDER_QWEN_LOCAL = 3
+        val PROVIDER_LABELS = arrayOf(
+            "Google Gemini", "阿里 通义千问 Qwen", "阿里 通义千问 + 实时原文", "阿里 通义千问 + 本地原文",
+        )
 
-        fun usesQwenKey(provider: Int) = provider == PROVIDER_QWEN || provider == PROVIDER_QWEN_SPLIT
+        fun usesQwenKey(provider: Int) =
+            provider == PROVIDER_QWEN || provider == PROVIDER_QWEN_SPLIT || provider == PROVIDER_QWEN_LOCAL
 
         val SOURCE_LANG_LABELS = arrayOf("自动识别", "韩语", "日语", "英语", "中文")
         val SOURCE_LANG_CODES = arrayOf("", "ko", "ja", "en", "zh")
