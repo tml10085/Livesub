@@ -2,10 +2,13 @@
 
 一个很小的安卓 App：捕获手机里正在播放的视频/直播声音，实时发给同声传译模型，把译文显示成浮在屏幕上的字幕。源语言自动识别，默认翻译成简体中文。
 
-可选两个翻译服务（各自保存 Key）：
+可选三种翻译方式（Gemini 和阿里各自保存 Key，阿里的两种共用一个 Key）：
 
 - **Google Gemini**：Live Translate（`gemini-3.5-live-translate-preview`），70 多种语言。
-- **阿里 通义千问 Qwen**：实时音视频翻译（`qwen3.8-livetranslate-flash-realtime` 或 `qwen3.5-livetranslate-flash-realtime`），60 种语言。地域可选中国大陆（北京）或国际（新加坡），Key 要和地域对应。只请求文字输出，不回传译文语音。
+- **阿里 通义千问 Qwen**：实时音视频翻译（`qwen3.8-livetranslate-flash-realtime` 或 `qwen3.5-livetranslate-flash-realtime`），60 种语言。地域可选中国大陆（北京）或国际（新加坡），Key 要和地域对应。只请求文字输出，不回传译文语音。「视频语言」只对 Qwen3.5 生效。
+- **阿里 快速字幕（识别 + 翻译）**：实时语音识别（`qwen3-asr-flash-realtime`）边说边显示原文，一句说完马上用文字翻译模型（`qwen-mt-flash`）整句翻译；还没说完的半句先显示临时译文，说完后替换。可以指定「视频语言」（主播说一种语言、背景音乐是另一种时更不容易被带偏）。
+
+断线或换连接时，录到的声音会先存着（最多 15 秒），连上后补发，所以断线只造成延迟，不丢句子。
 
 ## 运行日志
 
@@ -45,6 +48,8 @@
 | `Translator.kt` | 翻译服务的共同接口 |
 | `GeminiLiveClient.kt` | Gemini 同传连接、断线重连、约 9 分钟自动换连接、错误提示 |
 | `QwenLiveClient.kt` | 通义千问实时翻译连接、断线重连、错误提示 |
+| `QwenSplitClient.kt` | 快速字幕：实时语音识别连接 + 按句/半句调用文字翻译 |
+| `AudioBacklog.kt` | 断线期间暂存音频，重连后补发 |
 | `LogStore.kt` | 运行日志（后台写入、隐去 API Key、只留最近 10 个） |
 | `SubtitleOverlay.kt` | 悬浮字幕条 |
 | `LineBuffer.kt` | 把逐字返回的文字拼成句子 |

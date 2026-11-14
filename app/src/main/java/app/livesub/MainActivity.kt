@@ -37,6 +37,9 @@ class MainActivity : Activity() {
     private lateinit var providerSpinner: Spinner
     private lateinit var regionSpinner: Spinner
     private lateinit var modelSpinner: Spinner
+    private lateinit var sourceSpinner: Spinner
+    private lateinit var qwenModelRow: View
+    private lateinit var sourceLangRow: View
     private lateinit var qwenOptions: View
     private lateinit var keyLabel: TextView
     private lateinit var providerHint: TextView
@@ -65,6 +68,9 @@ class MainActivity : Activity() {
         providerSpinner = findViewById(R.id.provider)
         regionSpinner = findViewById(R.id.qwenRegion)
         modelSpinner = findViewById(R.id.qwenModel)
+        sourceSpinner = findViewById(R.id.sourceLang)
+        qwenModelRow = findViewById(R.id.qwenModelRow)
+        sourceLangRow = findViewById(R.id.sourceLangRow)
         qwenOptions = findViewById(R.id.qwenOptions)
         keyLabel = findViewById(R.id.keyLabel)
         providerHint = findViewById(R.id.providerHint)
@@ -83,6 +89,7 @@ class MainActivity : Activity() {
         providerSpinner.adapter = adapter(Prefs.PROVIDER_LABELS)
         regionSpinner.adapter = adapter(Prefs.QWEN_REGION_LABELS)
         modelSpinner.adapter = adapter(Prefs.QWEN_MODEL_LABELS)
+        sourceSpinner.adapter = adapter(Prefs.SOURCE_LANG_LABELS)
 
         val prefs = Prefs(this)
         shownProvider = prefs.provider
@@ -90,6 +97,7 @@ class MainActivity : Activity() {
         providerSpinner.setSelection(prefs.provider)
         regionSpinner.setSelection(prefs.qwenRegionIndex)
         modelSpinner.setSelection(prefs.qwenModelIndex)
+        sourceSpinner.setSelection(prefs.sourceLangIndex)
         applyProviderUi(prefs.provider)
         providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -109,7 +117,7 @@ class MainActivity : Activity() {
         findViewById<TextView>(R.id.getKey).setOnClickListener {
             openUrl(
                 when {
-                    shownProvider != Prefs.PROVIDER_QWEN -> "https://aistudio.google.com/apikey"
+                    !Prefs.usesQwenKey(shownProvider) -> "https://aistudio.google.com/apikey"
                     regionSpinner.selectedItemPosition == 0 -> "https://bailian.console.aliyun.com/"
                     else -> "https://modelstudio.console.alibabacloud.com/"
                 }
@@ -168,15 +176,25 @@ class MainActivity : Activity() {
     private fun storeShownKey() {
         val prefs = Prefs(this)
         val key = keyEdit.text.toString().trim()
-        if (shownProvider == Prefs.PROVIDER_QWEN) prefs.qwenKey = key else prefs.apiKey = key
+        if (Prefs.usesQwenKey(shownProvider)) prefs.qwenKey = key else prefs.apiKey = key
     }
 
     private fun applyProviderUi(provider: Int) {
-        val qwen = provider == Prefs.PROVIDER_QWEN
+        val qwen = Prefs.usesQwenKey(provider)
+        val split = provider == Prefs.PROVIDER_QWEN_SPLIT
         qwenOptions.visibility = if (qwen) View.VISIBLE else View.GONE
+        // 快速字幕用固定的识别和翻译模型，不用选
+        qwenModelRow.visibility = if (split) View.GONE else View.VISIBLE
+        sourceLangRow.visibility = if (qwen) View.VISIBLE else View.GONE
         keyLabel.text = if (qwen) "通义千问 API Key（阿里云百炼）" else "Gemini API Key"
         keyEdit.hint = if (qwen) "粘贴以 sk- 开头的 Key" else "粘贴以 AIza 开头的 Key"
-        providerHint.setText(if (qwen) R.string.hint_qwen else R.string.hint_standard)
+        providerHint.setText(
+            when {
+                split -> R.string.hint_split
+                qwen -> R.string.hint_qwen
+                else -> R.string.hint_standard
+            }
+        )
     }
 
     private fun adapter(items: Array<String>) =
@@ -228,6 +246,7 @@ class MainActivity : Activity() {
         prefs.provider = shownProvider
         prefs.qwenRegionIndex = regionSpinner.selectedItemPosition
         prefs.qwenModelIndex = modelSpinner.selectedItemPosition
+        prefs.sourceLangIndex = sourceSpinner.selectedItemPosition
         prefs.langIndex = langSpinner.selectedItemPosition
         prefs.sizeIndex = sizeSpinner.selectedItemPosition
         prefs.backgroundIndex = opacitySpinner.selectedItemPosition
@@ -274,7 +293,7 @@ class MainActivity : Activity() {
         savePrefs()
         if (Prefs(this).activeKey.isEmpty()) {
             toast(
-                if (shownProvider == Prefs.PROVIDER_QWEN) "请先填写通义千问 API Key" else "请先填写 Gemini API Key"
+                if (Prefs.usesQwenKey(shownProvider)) "请先填写通义千问 API Key" else "请先填写 Gemini API Key"
             )
             keyEdit.requestFocus()
             return

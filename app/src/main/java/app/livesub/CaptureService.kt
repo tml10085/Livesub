@@ -62,18 +62,27 @@ class CaptureService : Service(), Translator.Listener {
         }
 
         val prefs = Prefs(this)
-        val qwen = prefs.provider == Prefs.PROVIDER_QWEN
+        val provider = prefs.provider
+        val qwen = provider == Prefs.PROVIDER_QWEN
+        val split = provider == Prefs.PROVIDER_QWEN_SPLIT
+        val sourceLabel = Prefs.SOURCE_LANG_LABELS[prefs.sourceLangIndex]
         LogStore.startSession(
             this, prefs.saveLogs, prefs.activeKey,
             listOf(
-                (
-                    if (qwen) {
-                        "服务：通义千问 · 模型：${prefs.qwenModel} · 地域：${prefs.qwenRegionLabel}"
-                    } else {
-                        "服务：Gemini · 模型：${GeminiLiveClient.MODEL}"
+                when {
+                    split -> "服务：快速字幕 · 识别：${QwenSplitClient.ASR_MODEL} · 翻译：${QwenSplitClient.MT_MODEL}" +
+                        " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
+                    qwen -> "服务：通义千问 · 模型：${prefs.qwenModel} · 地域：${prefs.qwenRegionLabel}" +
+                        " · 源语言：$sourceLabel（仅 Qwen3.5 生效）"
+                    else -> "服务：Gemini · 模型：${GeminiLiveClient.MODEL}（源语言自动识别）"
+                },
+                "目标语言：${prefs.langLabel} (${
+                    when {
+                        split -> prefs.mtLangName
+                        qwen -> prefs.qwenLangCode
+                        else -> prefs.langCode
                     }
-                ) + "（源语言自动识别）",
-                "目标语言：${prefs.langLabel} (${if (qwen) prefs.qwenLangCode else prefs.langCode})",
+                })",
                 "字号 ${prefs.textSizeSp}sp · 背景不透明度 ${prefs.backgroundAlpha} · " +
                     "文字颜色 ${Prefs.TEXT_COLOR_LABELS[prefs.textColorIndex]} · 显示原文 ${prefs.showOriginal}",
             )
@@ -101,14 +110,17 @@ class CaptureService : Service(), Translator.Listener {
                             "（小米：应用设置 → 权限管理 → 其他权限 → 显示悬浮窗）"
                     )
                 }
-                it.setStatus(if (qwen) "正在连接通义千问…" else "正在连接 Gemini…")
+                it.setStatus(if (qwen || split) "正在连接阿里云…" else "正在连接 Gemini…")
             }
-            translator = if (qwen) {
-                QwenLiveClient(
-                    prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode, this
+            translator = when {
+                split -> QwenSplitClient(
+                    prefs.qwenKey, prefs.qwenRegionIndex, prefs.sourceLangCode, prefs.mtLangName, this
                 )
-            } else {
-                GeminiLiveClient(prefs.apiKey, prefs.langCode, this)
+                qwen -> QwenLiveClient(
+                    prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
+                    prefs.sourceLangCode, this
+                )
+                else -> GeminiLiveClient(prefs.apiKey, prefs.langCode, this)
             }
             translator?.start()
             startCapture(proj)
@@ -314,6 +326,7 @@ class CaptureService : Service(), Translator.Listener {
         main.post {
             translated.commit()
             source.commit()
+            overlay?.setTranslation(translated.previous, translated.currentText)
         }
     }
 

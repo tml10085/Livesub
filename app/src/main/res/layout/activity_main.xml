@@ -97,7 +97,9 @@
                         style="@style/RowSpinner" />
                 </LinearLayout>
 
-                <LinearLayout style="@style/Row">
+                <LinearLayout
+                    android:id="@+id/qwenModelRow"
+                    style="@style/Row">
 
                     <TextView
                         style="@style/RowLabel"
@@ -168,6 +170,20 @@
             <TextView
                 style="@style/CardTitle"
                 android:text="翻译" />
+
+            <LinearLayout
+                android:id="@+id/sourceLangRow"
+                style="@style/Row"
+                android:visibility="gone">
+
+                <TextView
+                    style="@style/RowLabel"
+                    android:text="视频语言" />
+
+                <Spinner
+                    android:id="@+id/sourceLang"
+                    style="@style/RowSpinner" />
+            </LinearLayout>
 
             <LinearLayout style="@style/Row">
 

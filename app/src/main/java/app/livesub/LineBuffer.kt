@@ -46,7 +46,7 @@ class LineBuffer {
         val text = current.toString().trim()
         if (text.isNotEmpty()) previous = text
         current.setLength(0)
-        preview = ""
+        // 临时文字不在这里清：它属于还在说的下一句，由 add / setPreview 负责更新
     }
 
     fun clear() {

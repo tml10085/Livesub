@@ -28,6 +28,11 @@ class Prefs(context: Context) {
         get() = sp.getInt("qwenModel", 0).coerceIn(QWEN_MODELS.indices)
         set(value) = sp.edit().putInt("qwenModel", value).apply()
 
+    /** 源语言：0 = 自动识别。只有快速字幕和 Qwen3.5 用得上。 */
+    var sourceLangIndex: Int
+        get() = sp.getInt("sourceLang", 0).coerceIn(SOURCE_LANG_CODES.indices)
+        set(value) = sp.edit().putInt("sourceLang", value).apply()
+
     var langIndex: Int
         get() = sp.getInt("langIndex", 0)
         set(value) = sp.edit().putInt("langIndex", value).apply()
@@ -91,7 +96,15 @@ class Prefs(context: Context) {
 
     /** 当前服务商用的 Key。 */
     val activeKey: String
-        get() = if (provider == PROVIDER_QWEN) qwenKey else apiKey
+        get() = if (usesQwenKey(provider)) qwenKey else apiKey
+
+    /** 源语言代码，空字符串 = 自动识别。 */
+    val sourceLangCode: String
+        get() = SOURCE_LANG_CODES[sourceLangIndex]
+
+    /** 文字翻译模型（qwen-mt）用的目标语言英文名。 */
+    val mtLangName: String
+        get() = MT_LANG_NAMES[langIndex.coerceIn(MT_LANG_NAMES.indices)]
 
     val providerLabel: String
         get() = PROVIDER_LABELS[provider]
@@ -127,7 +140,14 @@ class Prefs(context: Context) {
     companion object {
         const val PROVIDER_GEMINI = 0
         const val PROVIDER_QWEN = 1
-        val PROVIDER_LABELS = arrayOf("Google Gemini", "阿里 通义千问 Qwen")
+        /** 阿里的语音识别 + 文字翻译，原文逐字出、译文按句出。和通义千问共用 Key 和地域。 */
+        const val PROVIDER_QWEN_SPLIT = 2
+        val PROVIDER_LABELS = arrayOf("Google Gemini", "阿里 通义千问 Qwen", "阿里 快速字幕（识别 + 翻译）")
+
+        fun usesQwenKey(provider: Int) = provider == PROVIDER_QWEN || provider == PROVIDER_QWEN_SPLIT
+
+        val SOURCE_LANG_LABELS = arrayOf("自动识别", "韩语", "日语", "英语", "中文")
+        val SOURCE_LANG_CODES = arrayOf("", "ko", "ja", "en", "zh")
 
         val QWEN_REGION_LABELS = arrayOf("中国大陆（北京）", "国际（新加坡）")
         val QWEN_MODEL_LABELS = arrayOf("Qwen3.8（最新）", "Qwen3.5")
@@ -151,6 +171,7 @@ class Prefs(context: Context) {
         val LANG_LABELS = arrayOf("简体中文", "繁體中文", "English", "Dansk")
         val LANG_CODES = arrayOf("zh-Hans", "zh-Hant", "en", "da")
         val QWEN_LANG_CODES = arrayOf("zh", "zh", "en", "da")
+        val MT_LANG_NAMES = arrayOf("Chinese", "Traditional Chinese", "English", "Danish")
 
         val SIZE_LABELS = arrayOf("小", "中", "大", "特大")
         val SIZES = floatArrayOf(15f, 18f, 22f, 26f)

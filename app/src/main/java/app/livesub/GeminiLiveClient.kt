@@ -33,6 +33,7 @@ class GeminiLiveClient(
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
+    private val backlog = AudioBacklog()
 
     @Volatile private var ws: WebSocket? = null
     @Volatile private var ready = false
@@ -133,6 +134,7 @@ class GeminiLiveClient(
         } catch (e: Exception) {
             return
         }
+        if (isCurrent) backlog.noteServerActivity()
         val tag = if (isCurrent) "#$gen" else "#$gen(旧)"
         // 记录服务器发来的、不是普通内容的消息（音频除外），方便排查。
         // sessionResumptionUpdate 大约每秒一条且没有排查价值，不记录。
@@ -160,9 +162,10 @@ class GeminiLiveClient(
         }
         if (!isCurrent) return
         if (msg.has("setupComplete")) {
-            ready = true
-            failures = 0
+            // 失败次数不在这里清零：连接活过 30 秒才清零（见 onDisconnected），
+            // 否则“初始化成功后马上被断开”会每半秒重连一次、永不停止
             connectedAt = SystemClock.elapsedRealtime()
+            ready = true
             listener.onStatus("● 正在聆听（自动识别语言）")
         }
         if (msg.has("goAway")) rotate()
@@ -172,14 +175,25 @@ class GeminiLiveClient(
     }
 
     override fun sendAudio(pcm: ByteArray) {
-        val socket = ws ?: return
-        if (!ready || stopped) return
+        val socket = ws
+        if (socket == null || !ready || stopped) {
+            // 重连、换连接期间先存着，连上后补发
+            if (!stopped) backlog.addPending(pcm)
+            return
+        }
         if (SystemClock.elapsedRealtime() - connectedAt > ROTATE_AFTER_MS) {
+            backlog.addPending(pcm)
             rotate()
             return
         }
-        val b64 = Base64.encodeToString(pcm, Base64.NO_WRAP)
+        for (old in backlog.takePending()) send(socket, old)
+        send(socket, pcm.copyOf())
+    }
+
+    private fun send(socket: WebSocket, chunk: ByteArray) {
+        val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
         socket.send("{\"realtimeInput\":{\"audio\":{\"data\":\"$b64\",\"mimeType\":\"audio/pcm;rate=16000\"}}}")
+        backlog.noteSent(chunk)
     }
 
     private fun log(message: String) {
@@ -230,9 +244,14 @@ class GeminiLiveClient(
             listener.onFatal(friendlyError(code, why))
             return
         }
+        // 发出去但服务器没回应的音频，重连后重发
+        val requeued = backlog.requeueSent()
         listener.onStatus("重新连接中…（$why）")
         val delay = if (failures <= 1) 500L else minOf(15_000L, 1000L shl failures)
-        log("断开（code=$code，$why），$delay 毫秒后重连，连续失败 $failures 次")
+        log(
+            "断开（code=$code，$why），$delay 毫秒后重连，连续失败 $failures 次，" +
+                "重发 ${requeued / 10.0} 秒音频"
+        )
         schedule(delay) { connect() }
     }
 
@@ -288,10 +307,11 @@ class GeminiLiveClient(
             generation++
             retiringGeneration = -1
         }
-        ws?.close(1000, "stop")
+        ws?.closeThenCancel("stop")
         ws = null
-        retiringWs?.close(1000, "stop")
+        retiringWs?.closeThenCancel("stop")
         retiringWs = null
+        backlog.clear()
         scheduler.shutdownNow()
         http.dispatcher.executorService.shutdown()
     }

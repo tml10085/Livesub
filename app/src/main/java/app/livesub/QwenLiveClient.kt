@@ -1,5 +1,6 @@
 package app.livesub
 
+import android.os.SystemClock
 import android.util.Base64
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -35,14 +36,18 @@ class QwenLiveClient(
     private val regionIndex: Int,
     /** 目标语言代码，例如 zh。 */
     private val targetLang: String,
+    /** 源语言代码（ko、ja…），空字符串 = 自动识别。只有 qwen3.5 支持指定。 */
+    private val sourceLang: String,
     private val listener: Translator.Listener,
 ) : Translator {
 
+    // 心跳 8 秒：连接卡死时 8–16 秒内就能发现并重连（原来要 20–40 秒）
     private val http = OkHttpClient.Builder()
-        .pingInterval(20, TimeUnit.SECONDS)
+        .pingInterval(8, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
+    private val backlog = AudioBacklog()
 
     @Volatile private var ws: WebSocket? = null
     @Volatile private var ready = false
@@ -181,10 +186,9 @@ class QwenLiveClient(
             session.put("modalities", JSONArray().put("text"))
             session.put("input_audio_format", "pcm")
             session.put("sample_rate", 16000)
-            session.put(
-                "input_audio_transcription",
-                JSONObject().put("model", "qwen3-asr-flash-realtime")
-            )
+            val transcription = JSONObject().put("model", "qwen3-asr-flash-realtime")
+            if (sourceLang.isNotEmpty()) transcription.put("language", sourceLang)
+            session.put("input_audio_transcription", transcription)
         }
         return JSONObject()
             .put("type", "session.update")
@@ -199,6 +203,7 @@ class QwenLiveClient(
         } catch (e: Exception) {
             return
         }
+        backlog.noteServerActivity()
         val type = msg.optString("type")
         if (type !in QUIET_TYPES) log("#$gen 收到 $type：${LogStore.clip(raw, 300)}")
 
@@ -212,7 +217,7 @@ class QwenLiveClient(
             "session.updated" -> {
                 ready = true
                 retryingVoice = false
-                connectedAt = System.currentTimeMillis()
+                connectedAt = SystemClock.elapsedRealtime()
                 listener.onStatus("● 正在聆听（自动识别语言）")
             }
 
@@ -338,10 +343,20 @@ class QwenLiveClient(
     }
 
     override fun sendAudio(pcm: ByteArray) {
-        val socket = ws ?: return
-        if (!ready || stopped) return
-        val b64 = Base64.encodeToString(pcm, Base64.NO_WRAP)
+        val socket = ws
+        if (socket == null || !ready || stopped) {
+            // 重连期间先存着，连上后补发
+            if (!stopped) backlog.addPending(pcm)
+            return
+        }
+        for (old in backlog.takePending()) send(socket, old)
+        send(socket, pcm.copyOf())
+    }
+
+    private fun send(socket: WebSocket, chunk: ByteArray) {
+        val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
         socket.send("{\"type\":\"input_audio_buffer.append\",\"audio\":\"$b64\"}")
+        backlog.noteSent(chunk)
     }
 
     @Synchronized
@@ -358,7 +373,7 @@ class QwenLiveClient(
             schedule(300) { connect() }
             return
         }
-        val lived = if (connectedAt > 0) System.currentTimeMillis() - connectedAt else 0L
+        val lived = if (connectedAt > 0) SystemClock.elapsedRealtime() - connectedAt else 0L
         failures = if (lived > 30_000) 0 else failures + 1
         if (isFatal(code, why) || failures >= MAX_FAILURES) {
             stopped = true
@@ -366,9 +381,14 @@ class QwenLiveClient(
             listener.onFatal(friendlyError(code, why))
             return
         }
+        // 发出去但服务器没回应的音频，重连后重发
+        val requeued = backlog.requeueSent()
         listener.onStatus("重新连接中…（$why）")
-        val delay = if (failures <= 1) 500L else minOf(15_000L, 1000L shl failures)
-        log("断开（code=$code，$why），$delay 毫秒后重连，连续失败 $failures 次")
+        val delay = if (failures <= 1) 300L else minOf(15_000L, 1000L shl failures)
+        log(
+            "断开（code=$code，$why，连接存活 ${lived / 1000} 秒），$delay 毫秒后重连，" +
+                "连续失败 $failures 次，重发 ${requeued / 10.0} 秒音频"
+        )
         schedule(delay) { connect() }
     }
 
@@ -433,9 +453,10 @@ class QwenLiveClient(
         ws?.let {
             // 礼貌地结束会话；不等回复直接关
             it.send("{\"type\":\"session.finish\"}")
-            it.close(1000, "stop")
+            it.closeThenCancel("stop")
         }
         ws = null
+        backlog.clear()
         scheduler.shutdownNow()
         http.dispatcher.executorService.shutdown()
     }
