@@ -25,6 +25,12 @@ interface Translator {
         /** 还没确认、之后可能被改掉的译文。 */
         fun onOutputPreview(text: String) {}
 
+        /**
+         * “正在说”的原文：比译文早出来、和当前显示的译文不一定是同一句，要和成对的原文、译文分开显示。
+         * 每次给出这一段到目前为止的全部文字；done 表示这一段说完了。只有混合模式会发。
+         */
+        fun onLive(text: String, done: Boolean) {}
+
         /** 一句话翻译完了。 */
         fun onTurnComplete()
 

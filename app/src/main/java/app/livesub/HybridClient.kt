@@ -4,11 +4,14 @@ package app.livesub
  * 混合模式：通义千问同传 + 实时原文，两路同时进行，取各自的长处。
  *
  * - 译文：通义千问同传（Qwen3.8 / 3.5）直接听声音翻译，准确、连贯，一句说完很快就出。
- * - 原文：流式识别边说边出字，说话的同时就能看到在说什么。可以是阿里云的
+ * - “正在说”：流式识别边说边出字，说话的同时就能看到在说什么。可以是阿里云的
  *   qwen3-asr-flash-realtime（默认），也可以是手机上的本地模型（createOriginal 传 LocalAsrClient）。
- *   同传自己也会返回原文，但要等一句翻译完才和译文一起出来，所以不用它的。
  *
- * 原文这一路出了无法恢复的问题时，改用同传自己的原文，翻译不受影响。
+ * 流式识别比译文早好几秒，下一句的原文常常和上一句的译文同时出现，放在一起会让人以为它们是一对。
+ * 所以分开显示：同传自己的原文（和译文同时到、一一对应，也更准）和译文成对；
+ * 流式识别的文字单独作为“正在说”的一行（onLive）。
+ *
+ * 流式识别这一路出了无法恢复的问题时，只是少了“正在说”这一行，翻译不受影响。
  */
 class HybridClient(
     apiKey: String,
@@ -20,7 +23,7 @@ class HybridClient(
     createOriginal: (Translator.Listener) -> Translator = { l -> QwenAsrClient(apiKey, regionIndex, sourceLang, l) },
 ) : Translator {
 
-    /** 原文这一路不可用了：改用同传自己的原文。 */
+    /** 流式识别这一路不可用了：不再显示“正在说”。 */
     @Volatile private var asrFailed = false
 
     private val translator = QwenLiveClient(
@@ -28,13 +31,10 @@ class HybridClient(
         object : Translator.Listener {
             override fun onStatus(text: String) = listener.onStatus(text)
 
-            override fun onInput(text: String) {
-                if (asrFailed) listener.onInput(text)
-            }
+            // 同传自己的原文和译文同时到、一一对应，照常显示成一对
+            override fun onInput(text: String) = listener.onInput(text)
 
-            override fun onInputPreview(text: String) {
-                if (asrFailed) listener.onInputPreview(text)
-            }
+            override fun onInputPreview(text: String) = listener.onInputPreview(text)
 
             override fun onOutput(text: String) = listener.onOutput(text)
 
@@ -54,12 +54,13 @@ class HybridClient(
             // 状态栏只显示翻译那一路的状态；原文这一路的状态写进日志就够了
             override fun onStatus(text: String) = LogStore.log("原文", "状态：$text")
 
+            // 实时原文比译文早出来，单独作为“正在说”显示，不和译文配对
             override fun onInput(text: String) {
-                if (!asrFailed) listener.onInput(text)
+                if (!asrFailed && text.isNotBlank()) listener.onLive(text.trim(), true)
             }
 
             override fun onInputPreview(text: String) {
-                if (!asrFailed) listener.onInputPreview(text)
+                if (!asrFailed && text.isNotBlank()) listener.onLive(text.trim(), false)
             }
 
             override fun onOutput(text: String) {}
@@ -68,8 +69,8 @@ class HybridClient(
 
             override fun onFatal(message: String) {
                 asrFailed = true
-                LogStore.log("原文", "实时原文停用，改用通义千问自己的原文：$message")
-                listener.onInputPreview("")
+                LogStore.log("原文", "实时原文停用，只显示通义千问自己的原文：$message")
+                listener.onLive("", true)
             }
         },
     )

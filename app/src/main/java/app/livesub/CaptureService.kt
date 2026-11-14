@@ -36,6 +36,12 @@ class CaptureService : Service(), Translator.Listener {
     private var overlay: SubtitleOverlay? = null
     private val translated = LineBuffer()
     private val source = LineBuffer()
+    /** “正在说”的原文（混合模式）。 */
+    private var liveText = ""
+    private val clearLive = Runnable {
+        liveText = ""
+        overlay?.setLive("")
+    }
     private var stopping = false
     private var lastStatus = ""
     /** 建字幕条时的屏幕（宽x高@密度），变了就重建。 */
@@ -337,6 +343,16 @@ class CaptureService : Service(), Translator.Listener {
         }
     }
 
+    override fun onLive(text: String, done: Boolean) {
+        main.post {
+            main.removeCallbacks(clearLive)
+            liveText = text
+            overlay?.setLive(text)
+            // 说完的一段再留几秒就收起：它的译文这时通常已经成对显示在上面了
+            if (done && text.isNotEmpty()) main.postDelayed(clearLive, LIVE_LINGER_MS)
+        }
+    }
+
     override fun onTurnComplete() {
         main.post {
             translated.commit()
@@ -388,6 +404,8 @@ class CaptureService : Service(), Translator.Listener {
 
         translated.clear()
         source.clear()
+        main.removeCallbacks(clearLive)
+        liveText = ""
         // 启动途中失败（running 还没变成 true）也要结束日志会话；没开始的会话调用它不会写任何东西
         LogStore.endSession(lastError?.let { "出错：$it" } ?: "用户停止")
         running = false
@@ -433,6 +451,7 @@ class CaptureService : Service(), Translator.Listener {
         }
         fresh.setStatus(lastStatus)
         fresh.setOriginal(source.latest(60))
+        fresh.setLive(liveText)
         if (translated.previous.isNotEmpty() || translated.currentText.isNotEmpty()) {
             fresh.setTranslation(translated.previous, translated.currentText)
         }
@@ -452,6 +471,7 @@ class CaptureService : Service(), Translator.Listener {
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_DATA = "data"
         private const val CHANNEL_ID = "livesub"
+        private const val LIVE_LINGER_MS = 4000L
         private const val NOTIFICATION_ID = 1
         private const val OUT_CHUNK = 1600
 

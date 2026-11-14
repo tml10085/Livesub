@@ -42,6 +42,8 @@ class SubtitleOverlay(
     private val status = TextView(context)
     private val original = TextView(context)
     private val translation = TextView(context)
+    /** “正在说”的原文（混合模式）：在最下面单独一行，没有内容时不占位置。 */
+    private val live = TextView(context)
     private var shown = false
     private var closeButton: View? = null
     /** 几秒没碰字幕条后，把状态行和按钮变淡。要在 init 之前声明，init 里会用到。 */
@@ -128,6 +130,15 @@ class SubtitleOverlay(
         translation.text = "等待有人说话…"
         // 占满剩余高度：手动调过高度后，字幕区跟着变大变小
         content.addView(translation, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        live.setTextColor(0xFF8FD3FF.toInt())
+        live.textSize = textSizeSp * 0.68f
+        if (transparent) live.setShadowLayer(shadowRadius, 0f, 1f, Color.BLACK)
+        live.setSingleLine(true)
+        live.ellipsize = TextUtils.TruncateAt.START
+        live.setPadding(0, (3 * dp).toInt(), (20 * dp).toInt(), 0)
+        live.visibility = View.GONE
+        content.addView(live)
 
         // 右下角的调整大小手柄
         handle.text = "◢"
@@ -263,6 +274,16 @@ class SubtitleOverlay(
 
     fun setOriginal(text: String) {
         original.text = text.takeLast(150)
+    }
+
+    /** “正在说”的原文；空字符串 = 收起这一行。设置里关掉“显示原文”时不显示。 */
+    fun setLive(text: String) {
+        if (text.isEmpty() || !prefs.showOriginal) {
+            live.visibility = View.GONE
+        } else {
+            live.text = "▸ " + text.takeLast(150)
+            live.visibility = View.VISIBLE
+        }
     }
 
     fun setTranslation(previous: String, current: String) {
