@@ -31,7 +31,7 @@
     </style>
 
     <style name="RowLabel">
-        <item name="android:layout_width">84dp</item>
+        <item name="android:layout_width">96dp</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:textColor">@color/text_secondary</item>
         <item name="android:textSize">14sp</item>
@@ -76,16 +76,51 @@
         <item name="android:textSize">14sp</item>
     </style>
 
-    <!-- 整行可点的入口：文字 + 右侧箭头 -->
+    <!-- 整行可点的入口：名称 + 当前状态 + 右侧箭头 -->
     <style name="NavRow">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:minHeight">52dp</item>
         <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
         <item name="android:background">?android:attr/selectableItemBackground</item>
-        <item name="android:drawableEnd">@drawable/ic_chevron_right</item>
+    </style>
+
+    <style name="NavLabel">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
         <item name="android:textColor">@color/text_primary</item>
         <item name="android:textSize">15sp</item>
+    </style>
+
+    <style name="NavValue">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginEnd">4dp</item>
+        <item name="android:textColor">@color/text_secondary</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+
+    <!-- 可选中的卡片（翻译方式） -->
+    <style name="Choice">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">8dp</item>
+        <item name="android:background">@drawable/bg_choice</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">14dp</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingBottom">10dp</item>
+    </style>
+
+    <style name="ChoiceTitle">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
     </style>
 
     <style name="Divider">

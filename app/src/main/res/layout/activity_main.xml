@@ -1,401 +1,764 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- 一个界面里放四页：首页和三个二级页面，同一时间只显示一页（MainActivity.showPage） -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:fillViewport="true"
-    android:scrollbars="none">
+    android:layout_height="match_parent">
 
-    <LinearLayout
+    <ScrollView
+        android:id="@+id/pageHome"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingStart="16dp"
-        android:paddingTop="20dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="32dp">
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:scrollbars="none">
 
-        <!-- 标题和状态 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="4dp"
-            android:paddingEnd="4dp">
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="20dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="32dp">
 
+            <!-- 标题和状态 -->
             <LinearLayout
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/app_name"
+                        android:textColor="@color/text_primary"
+                        android:textSize="28sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="给正在播放的视频加上实时翻译字幕"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp" />
+                </LinearLayout>
 
                 <TextView
+                    android:id="@+id/statusPill"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="@string/app_name"
+                    android:background="@drawable/bg_pill"
+                    android:paddingStart="12dp"
+                    android:paddingTop="6dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="6dp"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/Card"
+                android:layout_marginTop="16dp"
+                android:paddingBottom="16dp">
+
+                <TextView
+                    android:id="@+id/summary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
                     android:textColor="@color/text_primary"
-                    android:textSize="28sp"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/statusDetail"
+                    style="@style/Hint"
+                    android:layout_marginTop="6dp"
+                    android:textColor="@color/danger"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/toggleBtn"
+                    android:layout_width="match_parent"
+                    android:layout_height="56dp"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_button_primary"
+                    android:stateListAnimator="@null"
+                    android:text="开始翻译"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+            </LinearLayout>
+
+            <LinearLayout style="@style/Card"
+                android:paddingBottom="16dp">
+
+                <TextView
+                    style="@style/CardTitle"
+                    android:text="翻译方式" />
+
+                <LinearLayout
+                    android:id="@+id/providerGemini"
+                    style="@style/Choice">
+
+                    <TextView
+                        style="@style/ChoiceTitle"
+                        android:text="Google Gemini" />
+
+                    <TextView
+                        style="@style/Hint"
+                        android:text="逐词出字，延迟最低；句子可能偏碎" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/providerQwen"
+                    style="@style/Choice">
+
+                    <TextView
+                        style="@style/ChoiceTitle"
+                        android:text="阿里 通义千问" />
+
+                    <TextView
+                        style="@style/Hint"
+                        android:text="同声传译，按分句出字，译文更连贯" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/providerSplit"
+                    style="@style/Choice">
+
+                    <TextView
+                        style="@style/ChoiceTitle"
+                        android:text="阿里 快速字幕" />
+
+                    <TextView
+                        style="@style/Hint"
+                        android:text="原文边说边出，一句说完立刻翻译" />
+                </LinearLayout>
+
+            </LinearLayout>
+
+            <LinearLayout style="@style/Card">
+
+                <TextView
+                    style="@style/CardTitle"
+                    android:text="语言" />
+
+                <LinearLayout
+                    android:id="@+id/sourceLangRow"
+                    style="@style/Row"
+                    android:visibility="gone">
+
+                    <TextView
+                        style="@style/RowLabel"
+                        android:text="视频语言" />
+
+                    <Spinner
+                        android:id="@+id/sourceLang"
+                        style="@style/RowSpinner" />
+                </LinearLayout>
+
+                <LinearLayout
+                    style="@style/Row">
+
+                    <TextView
+                        style="@style/RowLabel"
+                        android:text="翻译成" />
+
+                    <Spinner
+                        android:id="@+id/targetLang"
+                        style="@style/RowSpinner" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/providerHint"
+                    style="@style/Hint"
+                    android:layout_marginTop="6dp"
+                    android:layout_marginBottom="4dp"
+                    android:text="@string/hint_standard" />
+
+            </LinearLayout>
+
+            <LinearLayout style="@style/Card"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp">
+
+                <LinearLayout
+                    android:id="@+id/navService"
+                    style="@style/NavRow">
+
+                    <TextView
+                        style="@style/NavLabel"
+                        android:text="翻译服务与 Key" />
+
+                    <TextView
+                        android:id="@+id/navServiceValue"
+                        style="@style/NavValue" />
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_chevron_right" />
+                </LinearLayout>
+
+                <View style="@style/Divider" />
+
+                <LinearLayout
+                    android:id="@+id/navAppearance"
+                    style="@style/NavRow">
+
+                    <TextView
+                        style="@style/NavLabel"
+                        android:text="字幕外观" />
+
+                    <TextView
+                        android:id="@+id/navAppearanceValue"
+                        style="@style/NavValue" />
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_chevron_right" />
+                </LinearLayout>
+
+                <include
+                    android:id="@+id/previewHome"
+                    layout="@layout/view_preview"
+                    android:layout_width="match_parent"
+                    android:layout_height="132dp"
+                    android:layout_marginBottom="8dp" />
+
+                <View style="@style/Divider" />
+
+                <LinearLayout
+                    android:id="@+id/navHelp"
+                    style="@style/NavRow">
+
+                    <TextView
+                        style="@style/NavLabel"
+                        android:text="权限与帮助" />
+
+                    <TextView
+                        android:id="@+id/navHelpValue"
+                        style="@style/NavValue" />
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_chevron_right" />
+                </LinearLayout>
+
+            </LinearLayout>
+
+        </LinearLayout>
+    </ScrollView>
+
+    <ScrollView
+        android:id="@+id/pageService"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="20dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="32dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/backService"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="返回"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_back" />
+
+                <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="给正在播放的视频加上实时翻译字幕"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="13sp" />
+                    android:layout_marginStart="4dp"
+                    android:text="翻译服务与 Key"
+                    android:textColor="@color/text_primary"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/statusPill"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_pill"
-                android:paddingStart="12dp"
-                android:paddingTop="6dp"
-                android:paddingEnd="12dp"
-                android:paddingBottom="6dp"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- 开始 / 停止 -->
-        <LinearLayout
-            style="@style/Card"
-            android:layout_marginTop="16dp"
-            android:paddingBottom="16dp">
-
-            <TextView
-                android:id="@+id/summary"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="@color/text_primary"
-                android:textSize="15sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/statusDetail"
-                style="@style/Hint"
-                android:layout_marginTop="6dp"
-                android:textColor="@color/danger"
-                android:visibility="gone" />
-
-            <Button
-                android:id="@+id/toggleBtn"
-                android:layout_width="match_parent"
-                android:layout_height="56dp"
-                android:layout_marginTop="14dp"
-                android:background="@drawable/bg_button_primary"
-                android:stateListAnimator="@null"
-                android:text="开始翻译"
-                android:textAllCaps="false"
-                android:textColor="#FFFFFF"
-                android:textSize="17sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- 翻译服务和 API Key -->
-        <LinearLayout style="@style/Card">
-
-            <TextView
-                style="@style/CardTitle"
-                android:text="翻译服务" />
-
-            <LinearLayout
-                style="@style/Row">
+            <LinearLayout style="@style/Card">
 
                 <TextView
-                    style="@style/RowLabel"
-                    android:text="服务商" />
-
-                <Spinner
-                    android:id="@+id/provider"
-                    style="@style/RowSpinner" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/qwenOptions"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:visibility="gone">
-
-            <LinearLayout
-                style="@style/Row">
+                    style="@style/CardTitle"
+                    android:text="Google Gemini" />
 
                 <TextView
-                    style="@style/RowLabel"
-                    android:text="地域" />
+                    style="@style/Hint"
+                    android:text="在 Google AI Studio 申请，以 AIza 开头。" />
 
-                <Spinner
-                    android:id="@+id/qwenRegion"
-                    style="@style/RowSpinner" />
+                <EditText
+                    android:id="@+id/geminiKey"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/bg_field"
+                    android:fontFamily="monospace"
+                    android:hint="粘贴 Gemini API Key"
+                    android:importantForAutofill="no"
+                    android:inputType="textPassword"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:singleLine="true"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="14sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/showGeminiKey"
+                        style="@style/TextButton"
+                        android:paddingEnd="16dp"
+                        android:text="显示" />
+
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1" />
+
+                    <TextView
+                        android:id="@+id/getGeminiKey"
+                        style="@style/TextButton"
+                        android:paddingStart="16dp"
+                        android:text="获取 Key →" />
+                </LinearLayout>
+
             </LinearLayout>
 
-            <LinearLayout
-                android:id="@+id/qwenModelRow"
-                style="@style/Row">
+            <LinearLayout style="@style/Card">
 
                 <TextView
-                    style="@style/RowLabel"
-                    android:text="模型" />
+                    style="@style/CardTitle"
+                    android:text="阿里云百炼" />
 
-                <Spinner
-                    android:id="@+id/qwenModel"
-                    style="@style/RowSpinner" />
-            </LinearLayout>
+                <TextView
+                    style="@style/Hint"
+                    android:text="通义千问和快速字幕共用这一个 Key，以 sk- 开头。" />
+
+                <EditText
+                    android:id="@+id/qwenKey"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/bg_field"
+                    android:fontFamily="monospace"
+                    android:hint="粘贴阿里云百炼 API Key"
+                    android:importantForAutofill="no"
+                    android:inputType="textPassword"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:singleLine="true"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="14sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/showQwenKey"
+                        style="@style/TextButton"
+                        android:paddingEnd="16dp"
+                        android:text="显示" />
+
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1" />
+
+                    <TextView
+                        android:id="@+id/getQwenKey"
+                        style="@style/TextButton"
+                        android:paddingStart="16dp"
+                        android:text="获取 Key →" />
+                </LinearLayout>
+
+                <LinearLayout
+                    style="@style/Row">
+
+                    <TextView
+                        style="@style/RowLabel"
+                        android:text="地域" />
+
+                    <Spinner
+                        android:id="@+id/qwenRegion"
+                        style="@style/RowSpinner" />
+                </LinearLayout>
 
                 <TextView
                     style="@style/Hint"
                     android:layout_marginTop="4dp"
+                    android:layout_marginBottom="4dp"
                     android:text="@string/hint_qwen_options" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/keyLabel"
-                style="@style/RowLabel"
-                android:layout_width="match_parent"
-                android:layout_marginTop="12dp"
-                android:layout_marginBottom="6dp"
-                android:text="Gemini API Key" />
-
-            <EditText
-                android:id="@+id/apiKey"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:background="@drawable/bg_field"
-                android:fontFamily="monospace"
-                android:hint="粘贴以 AIza 开头的 Key"
-                android:importantForAutofill="no"
-                android:inputType="textPassword"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:singleLine="true"
-                android:textColor="@color/text_primary"
-                android:textColorHint="@color/text_secondary"
-                android:textSize="14sp" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/showKey"
-                    style="@style/TextButton"
-                    android:paddingEnd="16dp"
-                    android:text="显示" />
-
-                <View
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
-
-                <TextView
-                    android:id="@+id/getKey"
-                    style="@style/TextButton"
-                    android:paddingStart="16dp"
-                    android:text="获取 Key →" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- 翻译设置 -->
-        <LinearLayout style="@style/Card">
-
-            <TextView
-                style="@style/CardTitle"
-                android:text="语言" />
-
-            <LinearLayout
-                android:id="@+id/sourceLangRow"
-                style="@style/Row"
-                android:visibility="gone">
-
-                <TextView
-                    style="@style/RowLabel"
-                    android:text="视频语言" />
-
-                <Spinner
-                    android:id="@+id/sourceLang"
-                    style="@style/RowSpinner" />
-            </LinearLayout>
-
-            <LinearLayout
-                style="@style/Row">
-
-                <TextView
-                    style="@style/RowLabel"
-                    android:text="翻译成" />
-
-                <Spinner
-                    android:id="@+id/targetLang"
-                    style="@style/RowSpinner" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/providerHint"
-                style="@style/Hint"
-                android:layout_marginTop="6dp"
-                android:layout_marginBottom="4dp"
-                android:text="@string/hint_standard" />
-        </LinearLayout>
-
-        <!-- 字幕外观 -->
-        <LinearLayout style="@style/Card">
-
-            <TextView
-                style="@style/CardTitle"
-                android:text="字幕外观" />
-
-            <!-- 预览：按当前设置显示字幕条的样子 -->
-            <FrameLayout
-                android:layout_width="match_parent"
-                android:layout_height="132dp"
-                android:layout_marginBottom="8dp"
-                android:background="@drawable/bg_preview">
 
                 <LinearLayout
-                    android:id="@+id/previewBubble"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="bottom"
-                    android:layout_margin="10dp"
-                    android:orientation="vertical"
-                    android:paddingStart="12dp"
-                    android:paddingTop="8dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="10dp">
+                    style="@style/Row">
 
                     <TextView
-                        android:id="@+id/previewOriginal"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:singleLine="true"
-                        android:text="오늘 날씨가 정말 좋네요."
-                        android:textColor="#FFB8C4D0" />
+                        style="@style/RowLabel"
+                        android:text="通义千问模型" />
 
-                    <TextView
-                        android:id="@+id/previewTranslation"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="今天天气真好啊。"
-                        android:textStyle="bold" />
+                    <Spinner
+                        android:id="@+id/qwenModel"
+                        style="@style/RowSpinner" />
                 </LinearLayout>
-            </FrameLayout>
-
-            <LinearLayout
-                style="@style/Row">
 
                 <TextView
-                    style="@style/RowLabel"
-                    android:text="字号" />
+                    style="@style/Hint"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="4dp"
+                    android:text="只对「阿里 通义千问」生效，连不上时可以换另一个试试。快速字幕用固定的识别和翻译模型。" />
 
-                <Spinner
-                    android:id="@+id/textSize"
-                    style="@style/RowSpinner" />
             </LinearLayout>
 
-            <LinearLayout
-                style="@style/Row">
-
-                <TextView
-                    style="@style/RowLabel"
-                    android:text="背景" />
-
-                <Spinner
-                    android:id="@+id/opacity"
-                    style="@style/RowSpinner" />
-            </LinearLayout>
-
-            <LinearLayout
-                style="@style/Row">
-
-                <TextView
-                    style="@style/RowLabel"
-                    android:text="文字颜色" />
-
-                <Spinner
-                    android:id="@+id/textColor"
-                    style="@style/RowSpinner" />
-            </LinearLayout>
-
-            <Switch
-                android:id="@+id/showOriginal"
-                style="@style/SwitchRow"
-                android:text="同时显示原文" />
-
-            <View style="@style/Divider" />
-
-            <TextView
-                android:id="@+id/resetOverlay"
-                style="@style/NavRow"
-                android:text="还原字幕条大小和位置" />
-
-            <TextView
-                style="@style/Hint"
-                android:layout_marginBottom="4dp"
-                android:text="翻译时：拖动字幕条可以移动，拖动右下角 ◢ 可以调整大小。" />
         </LinearLayout>
+    </ScrollView>
 
-        <!-- 权限与帮助 -->
-        <LinearLayout style="@style/Card">
+    <ScrollView
+        android:id="@+id/pageAppearance"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:scrollbars="none"
+        android:visibility="gone">
 
-            <TextView
-                style="@style/CardTitle"
-                android:text="权限与帮助" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="20dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="32dp">
 
-            <TextView
-                android:id="@+id/overlayBtn"
-                style="@style/NavRow"
-                android:text="悬浮窗权限" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-            <View style="@style/Divider" />
+                <ImageView
+                    android:id="@+id/backAppearance"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="返回"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_back" />
 
-            <TextView
-                android:id="@+id/appSettingsBtn"
-                style="@style/NavRow"
-                android:text="应用设置" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:text="字幕外观"
+                    android:textColor="@color/text_primary"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
-            <TextView
-                style="@style/Hint"
-                android:layout_marginBottom="8dp"
-                android:text="小米 / 红米：请把「省电策略」设为「无限制」，否则后台可能被系统关掉。" />
+            <LinearLayout style="@style/Card"
+                android:paddingTop="16dp">
 
-            <View style="@style/Divider" />
+                <include
+                    android:id="@+id/previewPage"
+                    layout="@layout/view_preview"
+                    android:layout_width="match_parent"
+                    android:layout_height="132dp"
+                    android:layout_marginBottom="8dp" />
 
-            <Switch
-                android:id="@+id/saveLogs"
-                style="@style/SwitchRow"
-                android:text="保存运行日志" />
+                <LinearLayout
+                    style="@style/Row">
 
-            <TextView
-                style="@style/Hint"
-                android:layout_marginBottom="8dp"
-                android:text="日志只存在手机里，不含 API Key。遇到问题时导出发给开发者。" />
+                    <TextView
+                        style="@style/RowLabel"
+                        android:text="字号" />
 
-            <View style="@style/Divider" />
+                    <Spinner
+                        android:id="@+id/textSize"
+                        style="@style/RowSpinner" />
+                </LinearLayout>
 
-            <TextView
-                android:id="@+id/exportLog"
-                style="@style/NavRow"
-                android:text="导出最近一次日志" />
+                <LinearLayout
+                    style="@style/Row">
 
-            <View style="@style/Divider" />
+                    <TextView
+                        style="@style/RowLabel"
+                        android:text="背景" />
 
-            <TextView
-                android:id="@+id/helpToggle"
-                style="@style/NavRow"
-                android:text="使用说明" />
+                    <Spinner
+                        android:id="@+id/opacity"
+                        style="@style/RowSpinner" />
+                </LinearLayout>
 
-            <TextView
-                android:id="@+id/helpText"
-                style="@style/Hint"
-                android:layout_marginTop="4dp"
-                android:layout_marginBottom="8dp"
-                android:lineSpacingExtra="4dp"
-                android:text="@string/help"
-                android:textSize="13sp"
-                android:visibility="gone" />
+                <LinearLayout
+                    style="@style/Row">
+
+                    <TextView
+                        style="@style/RowLabel"
+                        android:text="文字颜色" />
+
+                    <Spinner
+                        android:id="@+id/textColor"
+                        style="@style/RowSpinner" />
+                </LinearLayout>
+
+                <Switch
+                    android:id="@+id/showOriginal"
+                    style="@style/SwitchRow"
+                    android:text="同时显示原文" />
+
+                <View style="@style/Divider" />
+
+                <LinearLayout
+                    android:id="@+id/resetOverlay"
+                    style="@style/NavRow">
+
+                    <TextView
+                        style="@style/NavLabel"
+                        android:text="还原字幕条大小和位置" />
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_chevron_right" />
+                </LinearLayout>
+
+                <TextView
+                    style="@style/Hint"
+                    android:layout_marginBottom="4dp"
+                    android:text="翻译时：拖动字幕条可以移动，拖动右下角 ◢ 可以调整大小。" />
+
+            </LinearLayout>
+
         </LinearLayout>
-    </LinearLayout>
-</ScrollView>
+    </ScrollView>
+
+    <ScrollView
+        android:id="@+id/pageHelp"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="20dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="32dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/backHelp"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="返回"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_back" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:text="权限与帮助"
+                    android:textColor="@color/text_primary"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/Card">
+
+                <TextView
+                    style="@style/CardTitle"
+                    android:text="权限" />
+
+                <LinearLayout
+                    android:id="@+id/permOverlay"
+                    style="@style/NavRow">
+
+                    <TextView
+                        style="@style/NavLabel"
+                        android:text="悬浮窗" />
+
+                    <TextView
+                        android:id="@+id/permOverlayValue"
+                        style="@style/NavValue" />
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_chevron_right" />
+                </LinearLayout>
+
+                <View style="@style/Divider" />
+
+                <LinearLayout
+                    android:id="@+id/permAudio"
+                    style="@style/NavRow">
+
+                    <TextView
+                        style="@style/NavLabel"
+                        android:text="录音" />
+
+                    <TextView
+                        android:id="@+id/permAudioValue"
+                        style="@style/NavValue" />
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_chevron_right" />
+                </LinearLayout>
+
+                <View style="@style/Divider" />
+
+                <LinearLayout
+                    android:id="@+id/permNotify"
+                    style="@style/NavRow">
+
+                    <TextView
+                        style="@style/NavLabel"
+                        android:text="通知" />
+
+                    <TextView
+                        android:id="@+id/permNotifyValue"
+                        style="@style/NavValue" />
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_chevron_right" />
+                </LinearLayout>
+
+                <View style="@style/Divider" />
+
+                <LinearLayout
+                    android:id="@+id/appSettingsBtn"
+                    style="@style/NavRow">
+
+                    <TextView
+                        style="@style/NavLabel"
+                        android:text="省电策略" />
+
+                    <TextView
+                        android:id="@+id/appSettingsBtnValue"
+                        style="@style/NavValue" />
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_chevron_right" />
+                </LinearLayout>
+
+                <TextView
+                    style="@style/Hint"
+                    android:layout_marginBottom="4dp"
+                    android:text="小米 / 红米：请在应用设置里把「省电策略」设为「无限制」，否则后台可能被系统关掉。App 检测不到这一项，需要你自己确认。" />
+
+            </LinearLayout>
+
+            <LinearLayout style="@style/Card">
+
+                <TextView
+                    style="@style/CardTitle"
+                    android:text="日志" />
+
+                <Switch
+                    android:id="@+id/saveLogs"
+                    style="@style/SwitchRow"
+                    android:text="保存运行日志" />
+
+                <TextView
+                    style="@style/Hint"
+                    android:layout_marginBottom="8dp"
+                    android:text="日志只存在手机里，不含 API Key。遇到问题时导出发给开发者。" />
+
+                <View style="@style/Divider" />
+
+                <LinearLayout
+                    android:id="@+id/exportLog"
+                    style="@style/NavRow">
+
+                    <TextView
+                        style="@style/NavLabel"
+                        android:text="导出最近一次日志" />
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_chevron_right" />
+                </LinearLayout>
+
+            </LinearLayout>
+
+            <LinearLayout style="@style/Card">
+
+                <TextView
+                    style="@style/CardTitle"
+                    android:text="使用说明" />
+
+                <TextView
+                    android:id="@+id/helpText"
+                    style="@style/Hint"
+                    android:layout_marginBottom="8dp"
+                    android:lineSpacingExtra="4dp"
+                    android:text="@string/help"
+                    android:textSize="13sp" />
+
+            </LinearLayout>
+
+        </LinearLayout>
+    </ScrollView>
+</FrameLayout>

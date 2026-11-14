@@ -28,94 +28,109 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
+/**
+ * 一个界面里有四页，同一时间只显示一页：
+ * 首页（开始按钮、翻译方式、语言）和三个二级页面（翻译服务与 Key、字幕外观、权限与帮助）。
+ */
 class MainActivity : Activity() {
 
-    private lateinit var keyEdit: EditText
-    private lateinit var showKey: TextView
+    private lateinit var pages: List<View>
+    private var currentPage = PAGE_HOME
+
+    // 首页
+    private lateinit var statusPill: TextView
+    private lateinit var statusDetail: TextView
+    private lateinit var summary: TextView
+    private lateinit var toggleBtn: Button
+    private lateinit var providerCards: List<View>
+    private lateinit var sourceLangRow: View
+    private lateinit var sourceSpinner: Spinner
     private lateinit var langSpinner: Spinner
+    private lateinit var providerHint: TextView
+    private lateinit var navServiceValue: TextView
+    private lateinit var navAppearanceValue: TextView
+    private lateinit var navHelpValue: TextView
+
+    // 翻译服务与 Key
+    private lateinit var geminiKeyEdit: EditText
+    private lateinit var qwenKeyEdit: EditText
+    private lateinit var regionSpinner: Spinner
+    private lateinit var modelSpinner: Spinner
+
+    // 字幕外观
     private lateinit var sizeSpinner: Spinner
     private lateinit var opacitySpinner: Spinner
     private lateinit var colorSpinner: Spinner
-    private lateinit var providerSpinner: Spinner
-    private lateinit var regionSpinner: Spinner
-    private lateinit var modelSpinner: Spinner
-    private lateinit var sourceSpinner: Spinner
-    private lateinit var qwenModelRow: View
-    private lateinit var sourceLangRow: View
-    private lateinit var qwenOptions: View
-    private lateinit var keyLabel: TextView
-    private lateinit var providerHint: TextView
     private lateinit var originalSwitch: Switch
+    private lateinit var previews: List<Preview>
+
+    // 权限与帮助
+    private lateinit var permOverlayValue: TextView
+    private lateinit var permAudioValue: TextView
+    private lateinit var permNotifyValue: TextView
     private lateinit var logSwitch: Switch
-    private lateinit var toggleBtn: Button
-    private lateinit var statusPill: TextView
-    private lateinit var statusDetail: TextView
-    private lateinit var helpText: TextView
-    private lateinit var helpToggle: TextView
-    private lateinit var summary: TextView
-    private lateinit var previewBubble: View
-    private lateinit var previewOriginal: TextView
-    private lateinit var previewTranslation: TextView
+
+    private var provider = Prefs.PROVIDER_GEMINI
     private var overlayCheckSkipped = false
-    private var keyVisible = false
-    /** 输入框里现在显示的是哪个服务商的 Key。 */
-    private var shownProvider = Prefs.PROVIDER_GEMINI
+
+    /** 一块字幕预览（首页和字幕外观页各有一块）。 */
+    private class Preview(root: View) {
+        val bubble: View = root.findViewById(R.id.previewBubble)
+        val original: TextView = root.findViewById(R.id.previewOriginal)
+        val translation: TextView = root.findViewById(R.id.previewTranslation)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        keyEdit = findViewById(R.id.apiKey)
-        showKey = findViewById(R.id.showKey)
+        pages = listOf(
+            findViewById(R.id.pageHome), findViewById(R.id.pageService),
+            findViewById(R.id.pageAppearance), findViewById(R.id.pageHelp),
+        )
+        statusPill = findViewById(R.id.statusPill)
+        statusDetail = findViewById(R.id.statusDetail)
+        summary = findViewById(R.id.summary)
+        toggleBtn = findViewById(R.id.toggleBtn)
+        providerCards = listOf(
+            findViewById(R.id.providerGemini), findViewById(R.id.providerQwen), findViewById(R.id.providerSplit),
+        )
+        sourceLangRow = findViewById(R.id.sourceLangRow)
+        sourceSpinner = findViewById(R.id.sourceLang)
         langSpinner = findViewById(R.id.targetLang)
+        providerHint = findViewById(R.id.providerHint)
+        navServiceValue = findViewById(R.id.navServiceValue)
+        navAppearanceValue = findViewById(R.id.navAppearanceValue)
+        navHelpValue = findViewById(R.id.navHelpValue)
+        geminiKeyEdit = findViewById(R.id.geminiKey)
+        qwenKeyEdit = findViewById(R.id.qwenKey)
+        regionSpinner = findViewById(R.id.qwenRegion)
+        modelSpinner = findViewById(R.id.qwenModel)
         sizeSpinner = findViewById(R.id.textSize)
         opacitySpinner = findViewById(R.id.opacity)
         colorSpinner = findViewById(R.id.textColor)
-        providerSpinner = findViewById(R.id.provider)
-        regionSpinner = findViewById(R.id.qwenRegion)
-        modelSpinner = findViewById(R.id.qwenModel)
-        sourceSpinner = findViewById(R.id.sourceLang)
-        qwenModelRow = findViewById(R.id.qwenModelRow)
-        sourceLangRow = findViewById(R.id.sourceLangRow)
-        qwenOptions = findViewById(R.id.qwenOptions)
-        keyLabel = findViewById(R.id.keyLabel)
-        providerHint = findViewById(R.id.providerHint)
         originalSwitch = findViewById(R.id.showOriginal)
+        previews = listOf(Preview(findViewById(R.id.previewHome)), Preview(findViewById(R.id.previewPage)))
+        permOverlayValue = findViewById(R.id.permOverlayValue)
+        permAudioValue = findViewById(R.id.permAudioValue)
+        permNotifyValue = findViewById(R.id.permNotifyValue)
         logSwitch = findViewById(R.id.saveLogs)
-        toggleBtn = findViewById(R.id.toggleBtn)
-        statusPill = findViewById(R.id.statusPill)
-        statusDetail = findViewById(R.id.statusDetail)
-        helpText = findViewById(R.id.helpText)
-        helpToggle = findViewById(R.id.helpToggle)
-        summary = findViewById(R.id.summary)
-        previewBubble = findViewById(R.id.previewBubble)
-        previewOriginal = findViewById(R.id.previewOriginal)
-        previewTranslation = findViewById(R.id.previewTranslation)
 
         langSpinner.adapter = adapter(Prefs.LANG_LABELS)
+        sourceSpinner.adapter = adapter(Prefs.SOURCE_LANG_LABELS)
         sizeSpinner.adapter = adapter(Prefs.SIZE_LABELS)
         opacitySpinner.adapter = adapter(Prefs.BACKGROUND_LABELS)
         colorSpinner.adapter = adapter(Prefs.TEXT_COLOR_LABELS)
-        providerSpinner.adapter = adapter(Prefs.PROVIDER_LABELS)
         regionSpinner.adapter = adapter(Prefs.QWEN_REGION_LABELS)
         modelSpinner.adapter = adapter(Prefs.QWEN_MODEL_LABELS)
-        sourceSpinner.adapter = adapter(Prefs.SOURCE_LANG_LABELS)
 
         val prefs = Prefs(this)
-        shownProvider = prefs.provider
-        keyEdit.setText(prefs.activeKey)
-        providerSpinner.setSelection(prefs.provider)
+        provider = prefs.provider
+        geminiKeyEdit.setText(prefs.apiKey)
+        qwenKeyEdit.setText(prefs.qwenKey)
         regionSpinner.setSelection(prefs.qwenRegionIndex)
         modelSpinner.setSelection(prefs.qwenModelIndex)
         sourceSpinner.setSelection(prefs.sourceLangIndex)
-        applyProviderUi(prefs.provider)
-        providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                switchProvider(position)
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
         langSpinner.setSelection(prefs.langIndex.coerceIn(Prefs.LANG_CODES.indices))
         sizeSpinner.setSelection(prefs.sizeIndex.coerceIn(Prefs.SIZES.indices))
         opacitySpinner.setSelection(prefs.backgroundIndex)
@@ -123,31 +138,13 @@ class MainActivity : Activity() {
         originalSwitch.isChecked = prefs.showOriginal
         logSwitch.isChecked = prefs.saveLogs
 
-        // 改任何一项都马上刷新摘要和字幕预览
-        val onChange = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                refreshSummary()
-                refreshPreview()
+        // ---- 首页 ----
+        providerCards.forEachIndexed { index, card ->
+            card.setOnClickListener {
+                provider = index
+                applyProviderUi()
+                refreshHome()
             }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
-        for (s in listOf(langSpinner, sourceSpinner, modelSpinner, sizeSpinner, opacitySpinner, colorSpinner)) {
-            s.onItemSelectedListener = onChange
-        }
-        originalSwitch.setOnCheckedChangeListener { _, _ -> refreshPreview() }
-        refreshSummary()
-        refreshPreview()
-
-        showKey.setOnClickListener { toggleKeyVisible() }
-        findViewById<TextView>(R.id.getKey).setOnClickListener {
-            openUrl(
-                when {
-                    !Prefs.usesQwenKey(shownProvider) -> "https://aistudio.google.com/apikey"
-                    regionSpinner.selectedItemPosition == 0 -> "https://bailian.console.aliyun.com/"
-                    else -> "https://modelstudio.console.alibabacloud.com/"
-                }
-            )
         }
         toggleBtn.setOnClickListener {
             if (CaptureService.running) {
@@ -156,29 +153,85 @@ class MainActivity : Activity() {
                 onStartClicked()
             }
         }
-        findViewById<TextView>(R.id.resetOverlay).setOnClickListener {
+        findViewById<View>(R.id.navService).setOnClickListener { showPage(PAGE_SERVICE) }
+        findViewById<View>(R.id.navAppearance).setOnClickListener { showPage(PAGE_APPEARANCE) }
+        findViewById<View>(R.id.previewHome).setOnClickListener { showPage(PAGE_APPEARANCE) }
+        findViewById<View>(R.id.navHelp).setOnClickListener { showPage(PAGE_HELP) }
+        for (id in intArrayOf(R.id.backService, R.id.backAppearance, R.id.backHelp)) {
+            findViewById<View>(id).setOnClickListener { showPage(PAGE_HOME) }
+        }
+
+        // 改任何一项都马上刷新摘要和字幕预览
+        val onChange = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                refreshHome()
+                refreshPreview()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        for (s in listOf(langSpinner, sourceSpinner, modelSpinner, sizeSpinner, opacitySpinner, colorSpinner)) {
+            s.onItemSelectedListener = onChange
+        }
+        originalSwitch.setOnCheckedChangeListener { _, _ ->
+            refreshHome()
+            refreshPreview()
+        }
+
+        // ---- 翻译服务与 Key ----
+        setupKeyField(geminiKeyEdit, findViewById(R.id.showGeminiKey))
+        setupKeyField(qwenKeyEdit, findViewById(R.id.showQwenKey))
+        findViewById<View>(R.id.getGeminiKey).setOnClickListener { openUrl("https://aistudio.google.com/apikey") }
+        findViewById<View>(R.id.getQwenKey).setOnClickListener {
+            openUrl(
+                if (regionSpinner.selectedItemPosition == 0) {
+                    "https://bailian.console.aliyun.com/"
+                } else {
+                    "https://modelstudio.console.alibabacloud.com/"
+                }
+            )
+        }
+
+        // ---- 字幕外观 ----
+        findViewById<View>(R.id.resetOverlay).setOnClickListener {
             Prefs(this).resetOverlayGeometry()
             toast(
                 if (CaptureService.running) "已还原，下次开始翻译时生效" else "已还原字幕条大小和位置"
             )
         }
-        findViewById<TextView>(R.id.exportLog).setOnClickListener { exportLatestLog() }
-        findViewById<TextView>(R.id.overlayBtn).setOnClickListener { openOverlaySettings() }
-        findViewById<TextView>(R.id.appSettingsBtn).setOnClickListener {
-            startActivity(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
-            )
+
+        // ---- 权限与帮助 ----
+        findViewById<View>(R.id.permOverlay).setOnClickListener { openOverlaySettings() }
+        findViewById<View>(R.id.permAudio).setOnClickListener {
+            requestOrOpenSettings(Manifest.permission.RECORD_AUDIO)
         }
-        helpToggle.setOnClickListener {
-            val show = helpText.visibility != View.VISIBLE
-            helpText.visibility = if (show) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.permNotify).setOnClickListener {
+            if (Build.VERSION.SDK_INT >= 33) {
+                requestOrOpenSettings(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                openAppSettings()
+            }
         }
+        findViewById<View>(R.id.appSettingsBtn).setOnClickListener { openAppSettings() }
+        findViewById<TextView>(R.id.appSettingsBtnValue).text = "去设置"
+        findViewById<View>(R.id.exportLog).setOnClickListener { exportLatestLog() }
+
+        applyProviderUi()
+        refreshPreview()
+        showPage(savedInstanceState?.getInt(STATE_PAGE, PAGE_HOME) ?: PAGE_HOME)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(STATE_PAGE, currentPage)
     }
 
     override fun onResume() {
         super.onResume()
         CaptureService.stateListener = { refreshStatus() }
         refreshStatus()
+        refreshPermissions()
+        refreshHome()
     }
 
     override fun onPause() {
@@ -187,75 +240,72 @@ class MainActivity : Activity() {
         savePrefs()
     }
 
-    /** 换服务商：先把输入框里的 Key 存到原来的服务商名下，再显示新服务商的 Key。 */
-    private fun switchProvider(provider: Int) {
-        if (provider == shownProvider) return
-        storeShownKey()
-        shownProvider = provider
-        val prefs = Prefs(this)
-        prefs.provider = provider
-        keyEdit.setText(prefs.activeKey)
-        applyProviderUi(provider)
-        refreshSummary()
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (currentPage != PAGE_HOME) {
+            showPage(PAGE_HOME)
+        } else {
+            @Suppress("DEPRECATION")
+            super.onBackPressed()
+        }
     }
 
-    private fun storeShownKey() {
-        val prefs = Prefs(this)
-        val key = keyEdit.text.toString().trim()
-        if (Prefs.usesQwenKey(shownProvider)) prefs.qwenKey = key else prefs.apiKey = key
+    private fun showPage(page: Int) {
+        currentPage = page.coerceIn(pages.indices)
+        pages.forEachIndexed { index, view ->
+            view.visibility = if (index == currentPage) View.VISIBLE else View.GONE
+        }
+        if (currentPage == PAGE_HOME) {
+            savePrefs()
+            refreshHome()
+        }
     }
 
-    private fun applyProviderUi(provider: Int) {
-        val qwen = Prefs.usesQwenKey(provider)
-        val split = provider == Prefs.PROVIDER_QWEN_SPLIT
-        qwenOptions.visibility = if (qwen) View.VISIBLE else View.GONE
-        // 快速字幕用固定的识别和翻译模型，不用选
-        qwenModelRow.visibility = if (split) View.GONE else View.VISIBLE
-        sourceLangRow.visibility = if (qwen) View.VISIBLE else View.GONE
-        keyLabel.text = if (qwen) "通义千问 API Key（阿里云百炼）" else "Gemini API Key"
-        keyEdit.hint = if (qwen) "粘贴以 sk- 开头的 Key" else "粘贴以 AIza 开头的 Key"
+    // ================= 首页 =================
+
+    private fun applyProviderUi() {
+        providerCards.forEachIndexed { index, card -> card.isSelected = index == provider }
+        // 只有阿里的两种方式能指定视频语言
+        sourceLangRow.visibility = if (Prefs.usesQwenKey(provider)) View.VISIBLE else View.GONE
         providerHint.setText(
-            when {
-                split -> R.string.hint_split
-                qwen -> R.string.hint_qwen
+            when (provider) {
+                Prefs.PROVIDER_QWEN_SPLIT -> R.string.hint_split
+                Prefs.PROVIDER_QWEN -> R.string.hint_qwen
                 else -> R.string.hint_standard
             }
         )
     }
 
-    private fun adapter(items: Array<String>) =
-        ArrayAdapter(this, R.layout.item_spinner, items).apply {
-            setDropDownViewResource(R.layout.item_spinner_dropdown)
-        }
+    private fun activeKey(): String =
+        (if (Prefs.usesQwenKey(provider)) qwenKeyEdit else geminiKeyEdit).text.toString().trim()
 
-    /** 开始按钮上方的一行：当前会用什么服务、从什么语言翻译成什么语言。 */
-    private fun refreshSummary() {
-        val service = when (shownProvider) {
+    /** 刷新首页上的摘要和三个入口右侧的状态。 */
+    private fun refreshHome() {
+        val service = when (provider) {
             Prefs.PROVIDER_QWEN_SPLIT -> "阿里快速字幕"
-            Prefs.PROVIDER_QWEN -> "通义千问 " + Prefs.QWEN_MODEL_LABELS[modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)]
-                .substringBefore("（")
+            Prefs.PROVIDER_QWEN -> "通义千问 " + Prefs.QWEN_MODEL_LABELS[
+                modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
+            ].substringBefore("（")
             else -> "Gemini"
         }
-        // 只有快速字幕和 Qwen3.5 能指定视频语言，其余总是自动识别
         val sourceIndex = sourceSpinner.selectedItemPosition.coerceIn(Prefs.SOURCE_LANG_LABELS.indices)
-        val source = if (Prefs.usesQwenKey(shownProvider)) Prefs.SOURCE_LANG_LABELS[sourceIndex] else "自动识别"
+        val source = if (Prefs.usesQwenKey(provider)) Prefs.SOURCE_LANG_LABELS[sourceIndex] else "自动识别"
         val target = Prefs.LANG_LABELS[langSpinner.selectedItemPosition.coerceIn(Prefs.LANG_LABELS.indices)]
         summary.text = "$service · $source → $target"
-    }
 
-    /** 按当前选的字号、背景、颜色刷新字幕预览。 */
-    private fun refreshPreview() {
-        val alpha = Prefs.BACKGROUNDS[opacitySpinner.selectedItemPosition.coerceIn(Prefs.BACKGROUNDS.indices)]
-        val size = Prefs.SIZES[sizeSpinner.selectedItemPosition.coerceIn(Prefs.SIZES.indices)]
-        val color = Prefs.TEXT_COLORS[colorSpinner.selectedItemPosition.coerceIn(Prefs.TEXT_COLORS.indices)]
-        val transparent = alpha < 0x80
-        previewBubble.background = SubtitleOverlay.barBackground(alpha, resources.displayMetrics.density)
-        previewTranslation.setTextColor(color)
-        previewTranslation.textSize = size
-        previewTranslation.setShadowLayer(if (transparent) 6f else 4f, 0f, 1f, Color.BLACK)
-        previewOriginal.textSize = size * 0.68f
-        previewOriginal.setShadowLayer(if (transparent) 6f else 0f, 0f, 1f, Color.BLACK)
-        previewOriginal.visibility = if (originalSwitch.isChecked) View.VISIBLE else View.GONE
+        // 当前翻译方式要用的 Key 填了没有
+        val hasKey = activeKey().isNotEmpty()
+        navServiceValue.text = if (hasKey) "Key 已填写" else "还没填 Key"
+        navServiceValue.setTextColor(getColor(if (hasKey) R.color.text_secondary else R.color.danger))
+
+        navAppearanceValue.text = listOf(
+            "字号" + Prefs.SIZE_LABELS[sizeSpinner.selectedItemPosition.coerceIn(Prefs.SIZE_LABELS.indices)],
+            Prefs.TEXT_COLOR_LABELS[colorSpinner.selectedItemPosition.coerceIn(Prefs.TEXT_COLOR_LABELS.indices)],
+        ).joinToString(" · ")
+
+        val missing = missingPermissions()
+        navHelpValue.text = if (missing.isEmpty()) "权限已就绪" else "未开启：" + missing.joinToString("、")
+        navHelpValue.setTextColor(getColor(if (missing.isEmpty()) R.color.text_secondary else R.color.danger))
     }
 
     private fun refreshStatus() {
@@ -290,21 +340,32 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun toggleKeyVisible() {
-        keyVisible = !keyVisible
-        keyEdit.inputType = InputType.TYPE_CLASS_TEXT or if (keyVisible) {
-            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-        } else {
-            InputType.TYPE_TEXT_VARIATION_PASSWORD
+    private fun adapter(items: Array<String>) =
+        ArrayAdapter(this, R.layout.item_spinner, items).apply {
+            setDropDownViewResource(R.layout.item_spinner_dropdown)
         }
-        keyEdit.setSelection(keyEdit.text.length)
-        showKey.text = if (keyVisible) "隐藏" else "显示"
+
+    // ================= 翻译服务与 Key =================
+
+    private fun setupKeyField(edit: EditText, toggle: TextView) {
+        var visible = false
+        toggle.setOnClickListener {
+            visible = !visible
+            edit.inputType = InputType.TYPE_CLASS_TEXT or if (visible) {
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            } else {
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            edit.setSelection(edit.text.length)
+            toggle.text = if (visible) "隐藏" else "显示"
+        }
     }
 
     private fun savePrefs() {
-        storeShownKey()
         val prefs = Prefs(this)
-        prefs.provider = shownProvider
+        prefs.provider = provider
+        prefs.apiKey = geminiKeyEdit.text.toString().trim()
+        prefs.qwenKey = qwenKeyEdit.text.toString().trim()
         prefs.qwenRegionIndex = regionSpinner.selectedItemPosition
         prefs.qwenModelIndex = modelSpinner.selectedItemPosition
         prefs.sourceLangIndex = sourceSpinner.selectedItemPosition
@@ -314,6 +375,59 @@ class MainActivity : Activity() {
         prefs.textColorIndex = colorSpinner.selectedItemPosition
         prefs.showOriginal = originalSwitch.isChecked
         prefs.saveLogs = logSwitch.isChecked
+    }
+
+    // ================= 字幕外观 =================
+
+    /** 按当前选的字号、背景、颜色刷新两块字幕预览。 */
+    private fun refreshPreview() {
+        val alpha = Prefs.BACKGROUNDS[opacitySpinner.selectedItemPosition.coerceIn(Prefs.BACKGROUNDS.indices)]
+        val size = Prefs.SIZES[sizeSpinner.selectedItemPosition.coerceIn(Prefs.SIZES.indices)]
+        val color = Prefs.TEXT_COLORS[colorSpinner.selectedItemPosition.coerceIn(Prefs.TEXT_COLORS.indices)]
+        val transparent = alpha < 0x80
+        for (p in previews) {
+            p.bubble.background = SubtitleOverlay.barBackground(alpha, resources.displayMetrics.density)
+            p.translation.setTextColor(color)
+            p.translation.textSize = size
+            p.translation.setShadowLayer(if (transparent) 6f else 4f, 0f, 1f, Color.BLACK)
+            p.original.textSize = size * 0.68f
+            p.original.setShadowLayer(if (transparent) 6f else 0f, 0f, 1f, Color.BLACK)
+            p.original.visibility = if (originalSwitch.isChecked) View.VISIBLE else View.GONE
+        }
+    }
+
+    // ================= 权限与帮助 =================
+
+    private fun granted(permission: String) =
+        checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun notifyGranted() =
+        Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)
+
+    /** 还没开启的权限的名字。通知不是必需的（只影响通知栏的“停止”按钮），不算在内。 */
+    private fun missingPermissions(): List<String> = buildList {
+        if (!canShowOverlay()) add("悬浮窗")
+        if (!granted(Manifest.permission.RECORD_AUDIO)) add("录音")
+    }
+
+    private fun refreshPermissions() {
+        showPermission(permOverlayValue, canShowOverlay())
+        showPermission(permAudioValue, granted(Manifest.permission.RECORD_AUDIO))
+        showPermission(permNotifyValue, notifyGranted())
+    }
+
+    private fun showPermission(view: TextView, ok: Boolean) {
+        view.text = if (ok) "✓ 已开启" else "去开启"
+        view.setTextColor(getColor(if (ok) R.color.success else R.color.accent))
+    }
+
+    /** 没授权就弹系统的授权框；已经授权，或系统不再弹框时，打开应用设置让用户自己改。 */
+    private fun requestOrOpenSettings(permission: String) {
+        if (granted(permission)) {
+            openAppSettings()
+        } else {
+            requestPermissions(arrayOf(permission), REQ_PERMISSION_ONLY)
+        }
     }
 
     /**
@@ -350,13 +464,16 @@ class MainActivity : Activity() {
         }
     }
 
+    // ================= 开始翻译 =================
+
     private fun onStartClicked() {
         savePrefs()
-        if (Prefs(this).activeKey.isEmpty()) {
-            toast(
-                if (Prefs.usesQwenKey(shownProvider)) "请先填写通义千问 API Key" else "请先填写 Gemini API Key"
-            )
-            keyEdit.requestFocus()
+        if (activeKey().isEmpty()) {
+            // 直接带到填 Key 的地方
+            val qwen = Prefs.usesQwenKey(provider)
+            toast(if (qwen) "请先填写阿里云百炼的 API Key" else "请先填写 Gemini API Key")
+            showPage(PAGE_SERVICE)
+            (if (qwen) qwenKeyEdit else geminiKeyEdit).requestFocus()
             return
         }
         if (!canShowOverlay() && !overlayCheckSkipped) {
@@ -376,14 +493,8 @@ class MainActivity : Activity() {
             return
         }
         val needed = mutableListOf<String>()
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            needed += Manifest.permission.RECORD_AUDIO
-        }
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            needed += Manifest.permission.POST_NOTIFICATIONS
-        }
+        if (!granted(Manifest.permission.RECORD_AUDIO)) needed += Manifest.permission.RECORD_AUDIO
+        if (!notifyGranted()) needed += Manifest.permission.POST_NOTIFICATIONS
         if (needed.isNotEmpty()) {
             requestPermissions(needed.toTypedArray(), REQ_PERMISSIONS)
         } else {
@@ -395,11 +506,22 @@ class MainActivity : Activity() {
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != REQ_PERMISSIONS) return
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            requestProjection()
-        } else {
-            toast("需要“录音”权限才能捕获视频声音")
+        refreshPermissions()
+        refreshHome()
+        when (requestCode) {
+            REQ_PERMISSIONS ->
+                if (granted(Manifest.permission.RECORD_AUDIO)) {
+                    requestProjection()
+                } else {
+                    toast("需要“录音”权限才能捕获视频声音")
+                }
+            REQ_PERMISSION_ONLY ->
+                // 系统没弹框就直接拒绝了（之前选过“不再询问”）：带去应用设置
+                if (grantResults.any { it != PackageManager.PERMISSION_GRANTED } &&
+                    permissions.none { shouldShowRequestPermissionRationale(it) }
+                ) {
+                    openAppSettings()
+                }
         }
     }
 
@@ -448,6 +570,12 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun openAppSettings() {
+        startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        )
+    }
+
     private fun openUrl(url: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -459,7 +587,13 @@ class MainActivity : Activity() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
     companion object {
+        private const val PAGE_HOME = 0
+        private const val PAGE_SERVICE = 1
+        private const val PAGE_APPEARANCE = 2
+        private const val PAGE_HELP = 3
+        private const val STATE_PAGE = "page"
         private const val REQ_PERMISSIONS = 1
         private const val REQ_PROJECTION = 2
+        private const val REQ_PERMISSION_ONLY = 3
     }
 }
