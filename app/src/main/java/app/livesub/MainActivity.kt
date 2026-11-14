@@ -62,7 +62,7 @@ class MainActivity : Activity() {
     private lateinit var opacitySpinner: Spinner
     private lateinit var colorSpinner: Spinner
     private lateinit var originalSwitch: Switch
-    private lateinit var previews: List<Preview>
+    private lateinit var preview: Preview
 
     // 权限与帮助
     private lateinit var permOverlayValue: TextView
@@ -73,7 +73,7 @@ class MainActivity : Activity() {
     private var provider = Prefs.PROVIDER_GEMINI
     private var overlayCheckSkipped = false
 
-    /** 一块字幕预览（首页和字幕外观页各有一块）。 */
+    /** 字幕外观页里的字幕预览。 */
     private class Preview(root: View) {
         val bubble: View = root.findViewById(R.id.previewBubble)
         val original: TextView = root.findViewById(R.id.previewOriginal)
@@ -110,7 +110,7 @@ class MainActivity : Activity() {
         opacitySpinner = findViewById(R.id.opacity)
         colorSpinner = findViewById(R.id.textColor)
         originalSwitch = findViewById(R.id.showOriginal)
-        previews = listOf(Preview(findViewById(R.id.previewHome)), Preview(findViewById(R.id.previewPage)))
+        preview = Preview(findViewById(R.id.previewPage))
         permOverlayValue = findViewById(R.id.permOverlayValue)
         permAudioValue = findViewById(R.id.permAudioValue)
         permNotifyValue = findViewById(R.id.permNotifyValue)
@@ -155,7 +155,6 @@ class MainActivity : Activity() {
         }
         findViewById<View>(R.id.navService).setOnClickListener { showPage(PAGE_SERVICE) }
         findViewById<View>(R.id.navAppearance).setOnClickListener { showPage(PAGE_APPEARANCE) }
-        findViewById<View>(R.id.previewHome).setOnClickListener { showPage(PAGE_APPEARANCE) }
         findViewById<View>(R.id.navHelp).setOnClickListener { showPage(PAGE_HELP) }
         for (id in intArrayOf(R.id.backService, R.id.backAppearance, R.id.backHelp)) {
             findViewById<View>(id).setOnClickListener { showPage(PAGE_HOME) }
@@ -379,13 +378,13 @@ class MainActivity : Activity() {
 
     // ================= 字幕外观 =================
 
-    /** 按当前选的字号、背景、颜色刷新两块字幕预览。 */
+    /** 按当前选的字号、背景、颜色刷新字幕预览。 */
     private fun refreshPreview() {
         val alpha = Prefs.BACKGROUNDS[opacitySpinner.selectedItemPosition.coerceIn(Prefs.BACKGROUNDS.indices)]
         val size = Prefs.SIZES[sizeSpinner.selectedItemPosition.coerceIn(Prefs.SIZES.indices)]
         val color = Prefs.TEXT_COLORS[colorSpinner.selectedItemPosition.coerceIn(Prefs.TEXT_COLORS.indices)]
         val transparent = alpha < 0x80
-        for (p in previews) {
+        preview.let { p ->
             p.bubble.background = SubtitleOverlay.barBackground(alpha, resources.displayMetrics.density)
             p.translation.setTextColor(color)
             p.translation.textSize = size

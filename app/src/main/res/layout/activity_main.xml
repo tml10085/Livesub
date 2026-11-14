@@ -231,13 +231,6 @@
                         android:src="@drawable/ic_chevron_right" />
                 </LinearLayout>
 
-                <include
-                    android:id="@+id/previewHome"
-                    layout="@layout/view_preview"
-                    android:layout_width="match_parent"
-                    android:layout_height="132dp"
-                    android:layout_marginBottom="8dp" />
-
                 <View style="@style/Divider" />
 
                 <LinearLayout
