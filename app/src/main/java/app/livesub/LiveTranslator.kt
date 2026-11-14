@@ -51,7 +51,8 @@ class LiveTranslator(
             }
             segmentDone = done
             val t = text.trim()
-            if (t.length < MIN_CHARS || t == lastSent) return
+            // 还在说的时候，太短的片段先不翻；说完了的短句（“네”“안녕”）照常翻
+            if (t.isEmpty() || (!done && t.length < MIN_CHARS) || t == lastSent) return
             pending = t
             lock.notifyAll()
         }
@@ -139,7 +140,8 @@ class LiveTranslator(
     companion object {
         const val MODEL = "qwen-mt-flash"
         private const val MIN_GAP_MS = 500L
-        private const val MIN_CHARS = 2
+        /** 太短的片段（一两个字）翻出来没有意义，等多说一点再翻。 */
+        private const val MIN_CHARS = 3
         private const val MAX_FAILURES = 5
 
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()

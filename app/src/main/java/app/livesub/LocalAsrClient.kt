@@ -189,10 +189,11 @@ class LocalAsrClient(
         ),
         enableEndpoint = true,
         decodingMethod = "greedy_search",
-        // 断句：说过话后停 0.8 秒、或一直没话 2 秒、或一段超过 15 秒，就把这段定下来
+        // 断句：说过话后停 1.2 秒、或一直没话 2 秒、或一段超过 15 秒，就把这段定下来。
+        // 停顿给得短（0.8 秒）时，一句话中间换口气就会被切成两段，后半段单独翻译出来意思不对
         endpointConfig = EndpointConfig(
             rule1 = EndpointRule(false, 2.0f, 0.0f),
-            rule2 = EndpointRule(true, 0.8f, 0.0f),
+            rule2 = EndpointRule(true, 1.2f, 0.0f),
             rule3 = EndpointRule(false, 0.0f, 15.0f),
         ),
     )

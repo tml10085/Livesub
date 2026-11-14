@@ -328,6 +328,11 @@ class CaptureService : Service(), Translator.Listener {
 
     override fun onOutput(text: String) {
         main.post {
+            // 正式译文到了，而“正在说”的那一段已经说完：蓝色两行讲的是同一句，马上收起，不再重复
+            if (liveDone && liveText.isNotEmpty()) {
+                main.removeCallbacks(clearLive)
+                clearLive.run()
+            }
             translated.add(text)
             overlay?.setTranslation(translated.previous, translated.currentText)
         }
