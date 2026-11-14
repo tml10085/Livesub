@@ -36,7 +36,9 @@ class LocalAsrClient(
 
     override fun sendAudio(pcm: ByteArray) {
         if (!running) return
-        queue.offer(pcm)
+        // 必须复制：录音线程每 100 ms 都往同一块内存里写新的声音，
+        // 直接把它放进队列的话，识别线程稍慢一点，读到的就是后面的声音（重复一块、丢一块）
+        queue.offer(pcm.copyOf())
     }
 
     override fun stop() {

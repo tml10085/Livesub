@@ -4,7 +4,10 @@ package app.livesub
 interface Translator {
     fun start()
 
-    /** 由录音线程调用，pcm 为 100 ms 的 16 kHz 单声道小端 PCM。 */
+    /**
+     * 由录音线程调用，pcm 为 100 ms 的 16 kHz 单声道小端 PCM。
+     * pcm 这块内存会被录音线程反复使用：要留到以后用的话必须先复制。
+     */
     fun sendAudio(pcm: ByteArray)
 
     fun stop()
