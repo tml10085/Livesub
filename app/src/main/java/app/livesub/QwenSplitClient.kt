@@ -42,9 +42,13 @@ class QwenSplitClient(
     private val listener: Translator.Listener,
 ) : Translator {
 
-    // 不用 WebSocket 心跳：阿里的服务器经常不回，开了反而会把正常的连接掐断。
-    // 连接是否卡死由 AudioUplink 根据“数据发不发得出去”判断。
+    /** 声音上传：断线暂存补发、排队控制、Opus / PCM 自动选择。 */
+    private val audio = AliAudioSender(::log)
+
+    // 不用 WebSocket 心跳：上传堵住时心跳排在声音后面发不出去，会把还能用的连接掐断。
+    // 连接发不发得动由 AudioUplink 根据排队情况判断。
     private val http = OkHttpClient.Builder()
+        .socketFactory(audio.socketFactory())
         .writeTimeout(60, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
@@ -55,14 +59,10 @@ class QwenSplitClient(
         .callTimeout(10, TimeUnit.SECONDS)
         .build()
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
-    private val backlog = AudioBacklog()
-    /** 上传格式：优先 Opus 压缩，不行就改回 PCM。 */
-    private val format = AliAudioFormat(::log)
-    private val uplink = AudioUplink(backlog, { chunk -> format.frame(chunk) }, ::log)
     /** 正在因为改上传格式而重连，这次断开不算失败。 */
     @Volatile private var retryingFormat = false
-    /** uplink 当前统计的是哪条连接（只在录音线程上访问）。 */
-    private var uplinkSocket: WebSocket? = null
+    /** 因为上传太慢主动换连接，这次断开不算失败。 */
+    @Volatile private var uplinkReconnect = false
 
     @Volatile private var ws: WebSocket? = null
     @Volatile private var ready = false
@@ -162,7 +162,7 @@ class QwenSplitClient(
     }
 
     private fun sessionUpdate(): String {
-        val opus = format.decideForSession()
+        val opus = audio.format.decideForSession()
         val session = JSONObject()
             .put("modalities", JSONArray().put("text"))
             .put("input_audio_format", if (opus) "opus" else "pcm")
@@ -193,12 +193,17 @@ class QwenSplitClient(
         } catch (e: Exception) {
             return
         }
-        backlog.noteServerActivity()
+        audio.backlog.noteServerActivity()
         val type = msg.optString("type")
         when (type) {
             // 服务器判断“有人开始说话 / 说完了”：记下来，方便分清是没听到还是听到了没识别出来
             "input_audio_buffer.speech_started" -> log("#$gen 服务器检测到开始说话（${msg.optInt("audio_start_ms")} ms）")
-            "input_audio_buffer.speech_stopped" -> log("#$gen 服务器检测到说话结束（${msg.optInt("audio_end_ms")} ms）")
+            "input_audio_buffer.speech_stopped" -> {
+                // 服务器在它收到的声音里第几毫秒判定说完；和已经交出去的声音比，就知道它落后多少
+                val end = msg.optLong("audio_end_ms")
+                val lag = audio.serverLagMs(end, SILENCE_MS.toLong())
+                log("#$gen 服务器检测到说话结束（$end ms，比实际晚约 ${"%.1f".format(lag / 1000.0)} 秒）")
+            }
             else -> if (type !in QUIET_TYPES) log("#$gen 收到 $type：${LogStore.clip(raw, 300)}")
         }
 
@@ -233,9 +238,9 @@ class QwenSplitClient(
                 val text = listOf(err?.optString("code").orEmpty(), err?.optString("message").orEmpty())
                     .filter { it.isNotBlank() }.joinToString("：")
                 lastError = text
-                if (format.isFormatError(text)) {
+                if (audio.format.isFormatError(text)) {
                     // 服务器不接受 Opus：改回 PCM 重连
-                    format.fallBack("服务器报错：$text")
+                    audio.format.fallBack("服务器报错：$text")
                     retryingFormat = true
                     socket.cancel()
                 } else if (isFatal(-1, text)) {
@@ -256,7 +261,7 @@ class QwenSplitClient(
 
     /** 这段话到目前为止的识别结果：confirmed 不会再变，stash 还会变。 */
     private fun onPartial(itemId: String, confirmed: String, stash: String) {
-        format.noteText(confirmed + stash)
+        audio.format.noteText(confirmed + stash)
         if (itemId != curItem) {
             curItem = itemId
             consumed = ""
@@ -279,7 +284,7 @@ class QwenSplitClient(
     }
 
     private fun onCompleted(itemId: String, transcript: String) {
-        format.noteText(transcript)
+        audio.format.noteText(transcript)
         val done = if (itemId == curItem) consumed else ""
         curItem = ""
         consumed = ""
@@ -324,27 +329,21 @@ class QwenSplitClient(
     }
 
     override fun sendAudio(pcm: ByteArray) {
+        if (stopped) return
         val socket = ws
-        if (socket == null || !ready || stopped) {
-            // 重连期间先存着，连上后补发
-            if (!stopped) backlog.addPending(pcm)
-            return
+        when (audio.send(if (ready) socket else null, pcm)) {
+            AliAudioSender.Result.OK -> {}
+            AliAudioSender.Result.RECONNECT -> {
+                // 这条连接发不动了：强制断开，onFailure 里会重连（不算失败）
+                uplinkReconnect = true
+                socket?.cancel()
+            }
+            AliAudioSender.Result.FORMAT_FALLBACK -> {
+                // Opus 看起来不行：已改回 PCM，换一条连接（不算失败）
+                retryingFormat = true
+                socket?.cancel()
+            }
         }
-        if (socket !== uplinkSocket) {
-            uplinkSocket = socket
-            uplink.reset()
-            format.beginStream()
-        }
-        format.check(pcm)?.let { reason ->
-            // Opus 看起来不行：改回 PCM，换一条连接（这次断开不算失败）
-            format.fallBack(reason)
-            retryingFormat = true
-            backlog.addPending(pcm)
-            socket.cancel()
-            return
-        }
-        // 返回 false：这条连接发不动了。强制断开，onFailure 里会重连
-        if (!uplink.send(socket, pcm)) socket.cancel()
     }
 
     @Synchronized
@@ -354,27 +353,35 @@ class QwenSplitClient(
         generation++
         ready = false
         val why = reason.ifBlank { lastError ?: "code $code" }
-        if (retryingFormat || (!wasReady && format.isFormatError(why))) {
+        if (retryingFormat || (!wasReady && audio.format.isFormatError(why))) {
             // 因为上传格式重连：马上用 PCM 重连，不算失败
-            if (!retryingFormat) format.fallBack("连接被拒：$why")
+            if (!retryingFormat) audio.format.fallBack("连接被拒：$why")
             retryingFormat = false
-            val requeued = backlog.requeueSent()
+            uplinkReconnect = false
+            val requeued = audio.backlog.requeueSent()
             log("改上传格式后重连（$why），重发 ${requeued / 10.0} 秒音频")
             listener.onStatus("换一种上传格式重连…")
             schedule(300) { connect() }
             return
         }
         val lived = if (connectedAt > 0) SystemClock.elapsedRealtime() - connectedAt else 0L
-        failures = if (lived > 30_000) 0 else failures + 1
+        // 因为网速慢主动换的连接不算失败：网络慢时应该一直重试，而不是报错停止
+        val slow = uplinkReconnect
+        uplinkReconnect = false
+        failures = when {
+            slow -> failures
+            lived > 30_000 -> 0
+            else -> failures + 1
+        }
         if (isFatal(code, why) || failures >= MAX_FAILURES) {
             stopped = true
             log("放弃重连（连续失败 $failures 次，code=$code，$why）")
             listener.onFatal(friendlyError(code, why))
             return
         }
-        val requeued = backlog.requeueSent()
+        val requeued = audio.backlog.requeueSent()
         listener.onStatus("重新连接中…（$why）")
-        val delay = if (failures <= 1) 300L else minOf(5_000L, 500L shl failures)
+        val delay = if (slow || failures <= 1) 300L else minOf(5_000L, 500L shl failures)
         log(
             "断开（code=$code，$why，连接存活 ${lived / 1000} 秒），$delay 毫秒后重连，" +
                 "连续失败 $failures 次，重发 ${requeued / 10.0} 秒音频"
@@ -594,8 +601,8 @@ class QwenSplitClient(
             it.closeThenCancel("stop")
         }
         ws = null
-        backlog.clear()
-        format.release()
+        audio.clear()
+        audio.release()
         scheduler.shutdownNow()
         translateHttp.dispatcher.cancelAll()
         http.dispatcher.executorService.shutdown()

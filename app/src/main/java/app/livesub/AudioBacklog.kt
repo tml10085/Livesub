@@ -1,7 +1,6 @@
 package app.livesub
 
 import android.os.SystemClock
-import android.util.Base64
 import okhttp3.WebSocket
 
 /**
@@ -11,9 +10,12 @@ import okhttp3.WebSocket
  * - sent：已经发出去、但服务器还没有任何回应的音频。连接卡死时这些其实没被处理，
  *   断线后放回 pending 最前面重发一遍。服务器每来一条消息，就只保留最近一小段。
  *
- * 最多各留 5 秒（每块 100 ms）：字幕要跟得上直播，太旧的声音补发了也没用，只会让字幕越来越晚。
+ * 默认最多各留 5 秒（每块 100 ms）：字幕要跟得上直播，太旧的声音补发了也没用，只会让字幕越来越晚。
  */
-class AudioBacklog {
+class AudioBacklog(
+    /** 最多存多少块（每块 100 ms），再多就丢最旧的。 */
+    private val maxChunks: Int = 50,
+) {
     private val pending = ArrayDeque<ByteArray>()
     private val sent = ArrayDeque<Pair<Long, ByteArray>>()
 
@@ -24,7 +26,7 @@ class AudioBacklog {
     /** 连接没就绪：先存起来。 */
     @Synchronized
     fun addPending(pcm: ByteArray) {
-        if (pending.size >= MAX_CHUNKS) {
+        if (pending.size >= maxChunks) {
             pending.removeFirst()
             dropped++
         }
@@ -40,10 +42,17 @@ class AudioBacklog {
         return list
     }
 
+    /** 取出最早的一块；没有返回 null。 */
+    @Synchronized
+    fun pollPending(): ByteArray? = pending.removeFirstOrNull()
+
+    @Synchronized
+    fun pendingCount(): Int = pending.size
+
     /** 记下刚发出去的一块。chunk 之后不能再被修改。 */
     @Synchronized
     fun noteSent(chunk: ByteArray) {
-        if (sent.size >= MAX_CHUNKS) sent.removeFirst()
+        if (sent.size >= maxChunks) sent.removeFirst()
         sent.addLast(SystemClock.elapsedRealtime() to chunk)
     }
 
@@ -60,7 +69,7 @@ class AudioBacklog {
         val n = sent.size
         for (i in sent.indices.reversed()) pending.addFirst(sent[i].second)
         sent.clear()
-        while (pending.size > MAX_CHUNKS) {
+        while (pending.size > maxChunks) {
             pending.removeFirst()
             dropped++
         }
@@ -74,19 +83,18 @@ class AudioBacklog {
     }
 
     companion object {
-        private const val MAX_CHUNKS = 50
         private const val KEEP_AFTER_ACTIVITY_MS = 1500L
     }
 }
 
 /**
- * 往一条 WebSocket 上发音频，并盯着“排队还没发出去的数据量”：
- * - 网络慢、排队超过约 3 秒的声音时，暂缓发送：新录的先放进 backlog（最多 5 秒，再多就丢最旧的），
- *   等排队降到约 1 秒以下再补发。宁可丢一点旧声音，也不让字幕越拖越晚。
- * - 连续 10 秒都排不下去（网速远低于需要），或 20 秒一个字节都没发出，就换一条新连接。
+ * 往一条 WebSocket 上按网络能发出去的速度发音频：
+ * - 新录的声音先排进 backlog，再按顺序交给连接；连接里最多排约 2 秒的声音，其余留在 backlog。
+ *   backlog 最多存几秒（由它自己的上限决定），再多就丢最旧的：宁可丢一点旧声音，也不让字幕越拖越晚。
+ * - 连续 10 秒都追不上（网速低于需要），或 20 秒一个字节都没发出，就换一条新连接。
  *
- * 阿里的服务器经常不回 WebSocket 心跳，所以不能靠心跳判断连接死活（会把正常的连接掐断），
- * 改用这个办法。只在录音线程上调用。
+ * 不用 WebSocket 心跳判断连接死活：上传堵住时心跳排在声音后面发不出去，会把还能用的连接掐断。
+ * 只在录音线程上调用。
  */
 class AudioUplink(
     private val backlog: AudioBacklog,
@@ -97,30 +105,45 @@ class AudioUplink(
     private var enqueued = 0L
     private var lastWritten = 0L
     private var lastProgressAt = 0L
-    private var holdingSince = 0L
+    /** 从什么时候开始一直有声音没发出去（追不上）；0 表示跟得上。 */
+    private var behindSince = 0L
+    private var lastQueue = 0L
     private var chunks = 0L
     private var bytes = 0L
-    /** 每 100 ms 的声音平均要发多少字节（PCM 约 4.3 KB，Opus 约 0.4 KB）。 */
-    private var bytesPerChunk = 4400.0
+    /** 每 100 ms 的声音平均要发多少字节（PCM 约 4.3 KB，Opus 约 0.4 KB）。每条连接按实际重新统计。 */
+    private var bytesPerChunk = PCM_BYTES_PER_CHUNK
+
+    /** 这条连接上已经交出去的声音有多长（毫秒）。服务器回报的时间点和它比，就知道服务器落后多少。 */
+    @Volatile var streamAudioMs = 0L
+        private set
 
     // 每 10 秒写一行日志用的统计
     private var windowStart = 0L
     private var windowWritten = 0L
     private var maxQueue = 0L
-    private var held = 0
+    private var behindTicks = 0
     private var droppedAtWindow = 0
 
-    /** 换了新连接时调用。 */
-    fun reset() {
+    /** 换了新连接时调用。opus：这条连接用不用 Opus（决定每块声音大概多大）。 */
+    fun reset(opus: Boolean) {
         enqueued = 0
         lastWritten = 0
         lastProgressAt = 0
-        holdingSince = 0
+        behindSince = 0
+        lastQueue = 0
+        chunks = 0
+        bytes = 0
+        bytesPerChunk = if (opus) OPUS_BYTES_PER_CHUNK else PCM_BYTES_PER_CHUNK
+        streamAudioMs = 0
         windowStart = 0
         windowWritten = 0
         maxQueue = 0
-        held = 0
+        behindTicks = 0
     }
+
+    /** 网络跟得上：没有积压，连接里排队也不多。 */
+    val healthy: Boolean
+        get() = behindSince == 0L && lastQueue <= bytesPerChunk * LOW_CHUNKS
 
     /** 发一块音频。返回 false 表示这条连接发不动了，应该断开重连。 */
     fun send(socket: WebSocket, pcm: ByteArray): Boolean {
@@ -129,35 +152,42 @@ class AudioUplink(
         val written = enqueued - queue
         if (lastProgressAt == 0L || queue == 0L || written > lastWritten) lastProgressAt = now
         lastWritten = written
+        lastQueue = queue
         if (queue > maxQueue) maxQueue = queue
         if (now - lastProgressAt > STALL_MS) {
             log("上行卡死：${STALL_MS / 1000} 秒没有发出任何数据（排队 ${queue / 1024} KB），换一条新连接")
             return false
         }
-        val high = (bytesPerChunk * HIGH_CHUNKS).toLong()
-        val low = (bytesPerChunk * LOW_CHUNKS).toLong()
-        if (holdingSince != 0L) {
-            if (queue <= low) {
-                holdingSince = 0
-            } else if (now - holdingSince > HOLD_RECONNECT_MS) {
-                log("上行太慢：连续 ${HOLD_RECONNECT_MS / 1000} 秒发不完积压的声音（排队 ${queue / 1024} KB），换一条新连接")
+
+        // 连接里排的不到约 2 秒，就按顺序把积压的声音交出去。先发旧的腾出位置，再排新的，免得白白挤掉一块
+        var queued = queue.toDouble()
+        val high = bytesPerChunk * HIGH_CHUNKS
+        fun flush() {
+            while (queued < high) {
+                val chunk = backlog.pollPending() ?: break
+                queued += write(socket, chunk)
+            }
+        }
+        flush()
+        backlog.addPending(pcm)
+        flush()
+
+        if (backlog.pendingCount() > 0) {
+            if (behindSince == 0L) behindSince = now
+            behindTicks++
+            if (now - behindSince > BEHIND_RECONNECT_MS) {
+                log("上行太慢：连续 ${BEHIND_RECONNECT_MS / 1000} 秒追不上（排队 ${queue / 1024} KB），换一条新连接")
                 return false
             }
-        } else if (queue >= high) {
-            holdingSince = now
-        }
-        if (holdingSince != 0L) {
-            backlog.addPending(pcm)
-            held++
         } else {
-            for (old in backlog.takePending()) write(socket, old)
-            write(socket, pcm.copyOf())
+            behindSince = 0
         }
         logWindow(now, written)
         return true
     }
 
-    private fun write(socket: WebSocket, chunk: ByteArray) {
+    /** 发一块，返回发出的字节数。 */
+    private fun write(socket: WebSocket, chunk: ByteArray): Int {
         val message = frame(chunk)
         if (message.isNotEmpty()) {
             socket.send(message)
@@ -166,7 +196,9 @@ class AudioUplink(
         }
         chunks++
         if (chunks >= 20) bytesPerChunk = bytes.toDouble() / chunks
+        streamAudioMs += chunk.size / BYTES_PER_MS
         backlog.noteSent(chunk)
+        return message.length
     }
 
     private fun logWindow(now: Long, written: Long) {
@@ -185,117 +217,26 @@ class AudioUplink(
         log(
             "上行：${seconds.toInt()} 秒发出 ${"%.0f".format(sentKb)} KB（声音需要约 ${"%.0f".format(needKb)} KB）" +
                 "，排队最多 ${maxQueue / 1024} KB（约 ${"%.1f".format(maxQueue / bytesPerChunk / 10)} 秒）" +
-                "，暂缓 ${held / 10.0} 秒，丢弃 ${dropped / 10.0} 秒"
+                "，追不上 ${behindTicks / 10.0} 秒，丢弃 ${dropped / 10.0} 秒"
         )
         windowStart = now
         windowWritten = written
         maxQueue = 0
-        held = 0
+        behindTicks = 0
         droppedAtWindow = backlog.dropped
     }
 
     companion object {
-        /** 排队超过约 3 秒的声音就暂缓发送，降到约 1 秒以下再继续。 */
-        private const val HIGH_CHUNKS = 30
+        /** 连接里最多排约 2 秒的声音；排队不到约 1 秒算网络跟得上。 */
+        private const val HIGH_CHUNKS = 20
         private const val LOW_CHUNKS = 10
-        private const val HOLD_RECONNECT_MS = 10_000L
+        private const val BEHIND_RECONNECT_MS = 10_000L
         private const val STALL_MS = 20_000L
         private const val LOG_EVERY_MS = 10_000L
-    }
-}
-
-/**
- * 阿里实时接口的音频上传格式：优先用 Ogg Opus 压缩（流量约为 PCM 的十分之一），
- * 服务器不接受或听不懂时自动改回 PCM。
- *
- * 文档只说接口支持 opus，没写怎么封装，所以要靠实际运行判断：
- * - 服务器报了和音频格式有关的错误 → 改回 PCM；
- * - 连续约 20 秒声音很大，服务器却一个字都没给 → 也改回 PCM（可能是听不懂）；
- * - 服务器在 Opus 下给出过文字 → 确认可用，之后不再怀疑。
- */
-class AliAudioFormat(private val log: (String) -> Unit) {
-    private val encoder: OpusEncoder? = OpusEncoder.create(log)
-
-    /** 下一次建会话时是否用 Opus。 */
-    @Volatile private var wantOpus = encoder != null
-    /** 当前会话用的格式（发 session.update 时定下）。 */
-    @Volatile var sessionOpus = false
-        private set
-    @Volatile private var confirmed = false
-
-    // 以下只在录音线程上访问
-    private var streamOpus = false
-    private var loudChunks = 0
-
-    /** 发 session.update 前调用：这次会话用不用 Opus。 */
-    fun decideForSession(): Boolean {
-        sessionOpus = wantOpus && encoder != null && !encoder.broken
-        return sessionOpus
-    }
-
-    /** 录音线程发现换了新连接时调用。 */
-    fun beginStream() {
-        streamOpus = sessionOpus
-        loudChunks = 0
-        encoder?.newStream()
-    }
-
-    /** 把一块 PCM 变成 input_audio_buffer.append 消息。 */
-    fun frame(pcm: ByteArray): String {
-        val data = if (streamOpus) encoder?.encode(pcm) ?: ByteArray(0) else pcm
-        if (data.isEmpty()) return ""
-        return "{\"type\":\"input_audio_buffer.append\",\"audio\":\"" +
-            Base64.encodeToString(data, Base64.NO_WRAP) + "\"}"
-    }
-
-    /** 录音线程每发一块声音前调用；返回非空表示 Opus 不行，应改回 PCM 并重连（返回值是原因）。 */
-    fun check(pcm: ByteArray): String? {
-        if (!streamOpus || confirmed) return null
-        if (encoder?.broken == true) return "Opus 编码器出错"
-        var sumSq = 0.0
-        var i = 0
-        while (i + 1 < pcm.size) {
-            val s = ((pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 0xFF)).toShort().toDouble()
-            sumSq += s * s
-            i += 2
-        }
-        if (Math.sqrt(sumSq / (pcm.size / 2).coerceAtLeast(1)) > LOUD_RMS) loudChunks++
-        return if (loudChunks >= LOUD_CHUNKS_LIMIT) {
-            "连续约 ${LOUD_CHUNKS_LIMIT / 10} 秒有声音，服务器却没给出任何文字"
-        } else {
-            null
-        }
-    }
-
-    /** 服务器给出了文字：在 Opus 下说明它听得懂。 */
-    fun noteText(text: String) {
-        if (sessionOpus && !confirmed && text.isNotBlank()) {
-            confirmed = true
-            log("确认服务器能听懂 Opus 压缩的声音（上传流量约为原来的十分之一）")
-        }
-    }
-
-    /** 这条错误像不像是服务器不接受 Opus。 */
-    fun isFormatError(text: String): Boolean {
-        if (!sessionOpus || confirmed) return false
-        val t = text.lowercase()
-        return listOf("opus", "audio", "format", "decode", "codec", "ogg").any { t.contains(it) }
-    }
-
-    /** 改回 PCM：之后的会话都用 PCM。 */
-    fun fallBack(reason: String) {
-        if (!wantOpus) return
-        wantOpus = false
-        log("改用未压缩的 PCM 上传（$reason）")
-    }
-
-    fun release() {
-        encoder?.release()
-    }
-
-    companion object {
-        private const val LOUD_RMS = 600.0
-        private const val LOUD_CHUNKS_LIMIT = 200
+        private const val PCM_BYTES_PER_CHUNK = 4400.0
+        private const val OPUS_BYTES_PER_CHUNK = 450.0
+        /** 16 kHz、16 bit 单声道：每毫秒 32 字节。 */
+        private const val BYTES_PER_MS = 32
     }
 }
 
