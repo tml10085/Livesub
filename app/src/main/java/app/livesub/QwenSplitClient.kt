@@ -1,7 +1,6 @@
 package app.livesub
 
 import android.os.SystemClock
-import android.util.Base64
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -57,11 +56,11 @@ class QwenSplitClient(
         .build()
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private val backlog = AudioBacklog()
-    private val uplink = AudioUplink(
-        backlog,
-        { chunk -> "{\"type\":\"input_audio_buffer.append\",\"audio\":\"" + Base64.encodeToString(chunk, Base64.NO_WRAP) + "\"}" },
-        ::log,
-    )
+    /** 上传格式：优先 Opus 压缩，不行就改回 PCM。 */
+    private val format = AliAudioFormat(::log)
+    private val uplink = AudioUplink(backlog, { chunk -> format.frame(chunk) }, ::log)
+    /** 正在因为改上传格式而重连，这次断开不算失败。 */
+    @Volatile private var retryingFormat = false
     /** uplink 当前统计的是哪条连接（只在录音线程上访问）。 */
     private var uplinkSocket: WebSocket? = null
 
@@ -163,9 +162,10 @@ class QwenSplitClient(
     }
 
     private fun sessionUpdate(): String {
+        val opus = format.decideForSession()
         val session = JSONObject()
             .put("modalities", JSONArray().put("text"))
-            .put("input_audio_format", "pcm")
+            .put("input_audio_format", if (opus) "opus" else "pcm")
             .put("sample_rate", 16000)
             .put(
                 "turn_detection",
@@ -233,7 +233,12 @@ class QwenSplitClient(
                 val text = listOf(err?.optString("code").orEmpty(), err?.optString("message").orEmpty())
                     .filter { it.isNotBlank() }.joinToString("：")
                 lastError = text
-                if (isFatal(-1, text)) {
+                if (format.isFormatError(text)) {
+                    // 服务器不接受 Opus：改回 PCM 重连
+                    format.fallBack("服务器报错：$text")
+                    retryingFormat = true
+                    socket.cancel()
+                } else if (isFatal(-1, text)) {
                     synchronized(this) {
                         if (gen != generation || stopped) return
                         stopped = true
@@ -251,6 +256,7 @@ class QwenSplitClient(
 
     /** 这段话到目前为止的识别结果：confirmed 不会再变，stash 还会变。 */
     private fun onPartial(itemId: String, confirmed: String, stash: String) {
+        format.noteText(confirmed + stash)
         if (itemId != curItem) {
             curItem = itemId
             consumed = ""
@@ -273,6 +279,7 @@ class QwenSplitClient(
     }
 
     private fun onCompleted(itemId: String, transcript: String) {
+        format.noteText(transcript)
         val done = if (itemId == curItem) consumed else ""
         curItem = ""
         consumed = ""
@@ -326,17 +333,37 @@ class QwenSplitClient(
         if (socket !== uplinkSocket) {
             uplinkSocket = socket
             uplink.reset()
+            format.beginStream()
         }
-        // 返回 false：很久发不出数据，连接卡死了。强制断开，onFailure 里会重连
+        format.check(pcm)?.let { reason ->
+            // Opus 看起来不行：改回 PCM，换一条连接（这次断开不算失败）
+            format.fallBack(reason)
+            retryingFormat = true
+            backlog.addPending(pcm)
+            socket.cancel()
+            return
+        }
+        // 返回 false：这条连接发不动了。强制断开，onFailure 里会重连
         if (!uplink.send(socket, pcm)) socket.cancel()
     }
 
     @Synchronized
     private fun onDisconnected(gen: Int, code: Int, reason: String) {
         if (gen != generation || stopped) return
+        val wasReady = ready
         generation++
         ready = false
         val why = reason.ifBlank { lastError ?: "code $code" }
+        if (retryingFormat || (!wasReady && format.isFormatError(why))) {
+            // 因为上传格式重连：马上用 PCM 重连，不算失败
+            if (!retryingFormat) format.fallBack("连接被拒：$why")
+            retryingFormat = false
+            val requeued = backlog.requeueSent()
+            log("改上传格式后重连（$why），重发 ${requeued / 10.0} 秒音频")
+            listener.onStatus("换一种上传格式重连…")
+            schedule(300) { connect() }
+            return
+        }
         val lived = if (connectedAt > 0) SystemClock.elapsedRealtime() - connectedAt else 0L
         failures = if (lived > 30_000) 0 else failures + 1
         if (isFatal(code, why) || failures >= MAX_FAILURES) {
@@ -568,6 +595,7 @@ class QwenSplitClient(
         }
         ws = null
         backlog.clear()
+        format.release()
         scheduler.shutdownNow()
         translateHttp.dispatcher.cancelAll()
         http.dispatcher.executorService.shutdown()

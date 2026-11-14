@@ -1,7 +1,6 @@
 package app.livesub
 
 import android.os.SystemClock
-import android.util.Base64
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -49,11 +48,11 @@ class QwenLiveClient(
         .build()
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private val backlog = AudioBacklog()
-    private val uplink = AudioUplink(
-        backlog,
-        { chunk -> "{\"type\":\"input_audio_buffer.append\",\"audio\":\"" + Base64.encodeToString(chunk, Base64.NO_WRAP) + "\"}" },
-        ::log,
-    )
+    /** 上传格式：优先 Opus 压缩，不行就改回 PCM。 */
+    private val format = AliAudioFormat(::log)
+    private val uplink = AudioUplink(backlog, { chunk -> format.frame(chunk) }, ::log)
+    /** 正在因为改上传格式而重连，这次断开不算失败。 */
+    @Volatile private var retryingFormat = false
     /** uplink 当前统计的是哪条连接（只在录音线程上访问）。 */
     private var uplinkSocket: WebSocket? = null
 
@@ -170,29 +169,30 @@ class QwenLiveClient(
     }
 
     private fun sessionUpdate(): String {
+        val opus = format.decideForSession()
         val session = JSONObject()
             .put("translation", JSONObject().put("language", targetLang))
         if (voiceLayout == 0 || voiceLayout == 2) session.put("voice", VOICE)
-        if (voiceLayout == 1 || voiceLayout == 2) {
-            val audio = JSONObject().put("output", JSONObject().put("voice", VOICE))
-            if (isNewGen) {
-                // 同时写上文档里的默认断句方式，免得只发 output 时把 input 的默认设置覆盖掉
-                audio.put(
-                    "input", JSONObject().put(
-                        "turn_detection",
-                        JSONObject().put("type", "speaker_detection").put("threshold", 0.5)
-                    )
-                )
-            }
-            session.put("audio", audio)
+        val audio = JSONObject()
+        if (voiceLayout == 1 || voiceLayout == 2) audio.put("output", JSONObject().put("voice", VOICE))
+        if (isNewGen && (audio.length() > 0 || opus)) {
+            // 同时写上文档里的默认断句方式，免得只发 output 或 format 时把 input 的默认设置覆盖掉
+            val input = JSONObject().put(
+                "turn_detection",
+                JSONObject().put("type", "speaker_detection").put("threshold", 0.5)
+            )
+            // qwen3.8：上传格式写在 audio.input.format
+            if (opus) input.put("format", JSONObject().put("type", "opus").put("sample_rate", 16000))
+            audio.put("input", input)
         }
+        if (audio.length() > 0) session.put("audio", audio)
         if (isNewGen) {
             // qwen3.8：原文识别默认开启；自动识别源语言
             session.put("output_modalities", JSONArray().put("text"))
         } else {
             // qwen3.5：要显式打开原文识别；不指定 language 时自动识别源语言
             session.put("modalities", JSONArray().put("text"))
-            session.put("input_audio_format", "pcm")
+            session.put("input_audio_format", if (opus) "opus" else "pcm")
             session.put("sample_rate", 16000)
             val transcription = JSONObject().put("model", "qwen3-asr-flash-realtime")
             if (sourceLang.isNotEmpty()) transcription.put("language", sourceLang)
@@ -268,7 +268,12 @@ class QwenLiveClient(
                 val message = err?.optString("message").orEmpty()
                 val text = listOf(code, message).filter { it.isNotBlank() }.joinToString("：")
                 lastError = text
-                if (!ready && text.lowercase().contains("voice") && nextVoiceLayout()) {
+                if (format.isFormatError(text)) {
+                    // 服务器不接受 Opus：改回 PCM 重连
+                    format.fallBack("服务器报错：$text")
+                    retryingFormat = true
+                    socket.cancel()
+                } else if (!ready && text.lowercase().contains("voice") && nextVoiceLayout()) {
                     // 发音人写法不对：换一种写法。连接还在就直接重发设置，被关掉的话重连时用新写法
                     retryingVoice = true
                     val update = sessionUpdate()
@@ -336,6 +341,7 @@ class QwenLiveClient(
     }
 
     private fun emit(text: String, input: Boolean) {
+        format.noteText(text)
         if (input) {
             log("原文：${LogStore.clip(text)}")
             listener.onInput(text)
@@ -360,8 +366,17 @@ class QwenLiveClient(
         if (socket !== uplinkSocket) {
             uplinkSocket = socket
             uplink.reset()
+            format.beginStream()
         }
-        // 返回 false：很久发不出数据，连接卡死了。强制断开，onFailure 里会重连
+        format.check(pcm)?.let { reason ->
+            // Opus 看起来不行：改回 PCM，换一条连接（这次断开不算失败）
+            format.fallBack(reason)
+            retryingFormat = true
+            backlog.addPending(pcm)
+            socket.cancel()
+            return
+        }
+        // 返回 false：这条连接发不动了。强制断开，onFailure 里会重连
         if (!uplink.send(socket, pcm)) socket.cancel()
     }
 
@@ -372,6 +387,16 @@ class QwenLiveClient(
         generation++
         ready = false
         val why = reason.ifBlank { lastError ?: "code $code" }
+        if (retryingFormat || (!wasReady && format.isFormatError(why))) {
+            // 因为上传格式重连：马上用 PCM 重连，不算失败
+            if (!retryingFormat) format.fallBack("连接被拒：$why")
+            retryingFormat = false
+            val requeued = backlog.requeueSent()
+            log("改上传格式后重连（$why），重发 ${requeued / 10.0} 秒音频")
+            listener.onStatus("换一种上传格式重连…")
+            schedule(300) { connect() }
+            return
+        }
         if (retryingVoice || (!wasReady && why.lowercase().contains("voice") && nextVoiceLayout())) {
             // 服务器因为发音人设置关了连接：用新写法马上重连，不算失败
             retryingVoice = false
@@ -463,6 +488,7 @@ class QwenLiveClient(
         }
         ws = null
         backlog.clear()
+        format.release()
         scheduler.shutdownNow()
         http.dispatcher.executorService.shutdown()
     }
