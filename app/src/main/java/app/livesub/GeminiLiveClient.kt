@@ -111,6 +111,8 @@ class GeminiLiveClient(
                 val reason = response?.message?.takeIf { it.isNotBlank() }
                     ?: t.message ?: t.javaClass.simpleName
                 log("连接 #$myGen 失败：${t.javaClass.simpleName}: ${t.message} · HTTP ${response?.code}")
+                // 证书不被信任：看看是谁签发的证书，判断是哪个网络或软件在拦截
+                if (TlsCheck.isCertError(t)) log("证书诊断：${TlsCheck.describePeer(HOST)}")
                 onDisconnected(myGen, response?.code ?: -1, reason)
             }
         })
@@ -330,7 +332,8 @@ class GeminiLiveClient(
     /** 重试也没用的错误：立刻停止。 */
     private fun isFatal(code: Int, reason: String): Boolean {
         val r = reason.lowercase()
-        return code == 400 || code == 401 || code == 402 || code == 403 || code == 404 ||
+        return TlsCheck.isCertError(reason) ||
+            code == 400 || code == 401 || code == 402 || code == 403 || code == 404 ||
             isBilling(r) ||
             r.contains("api key") || r.contains("api_key") || r.contains("permission") ||
             r.contains("not found") || r.contains("not supported") ||
@@ -345,6 +348,7 @@ class GeminiLiveClient(
     private fun friendlyError(code: Int, reason: String): String {
         val r = reason.lowercase()
         return when {
+            TlsCheck.isCertError(reason) -> TlsCheck.FRIENDLY
             code == 402 || isBilling(r) ->
                 "Gemini 账户的预付费余额已用完。请到 AI Studio 充值，或改用没有开通计费的项目的 API Key。"
             code == 401 || r.contains("api key") || r.contains("api_key") ->
@@ -384,6 +388,7 @@ class GeminiLiveClient(
 
     companion object {
         const val MODEL = "gemini-3.5-live-translate-preview"
+        private const val HOST = "generativelanguage.googleapis.com"
         private const val WS_URL =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
         private const val ROTATE_AFTER_MS = 9 * 60 * 1000L

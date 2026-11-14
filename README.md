@@ -55,6 +55,7 @@
 | `AliAudio.kt` | 阿里两种连接共用的上传：Opus / PCM 自动选择、小发送缓冲、测量服务器落后多少 |
 | `OpusEncoder.kt` | 用手机自带的编码器把声音压成 Opus |
 | `OggOpus.kt` | 把 Opus 数据包封装成 Ogg 流 |
+| `TlsCheck.kt` | 加密连接被拦截（证书不被信任）时给出说明，并在日志里记下证书签发者 |
 | `LogStore.kt` | 运行日志（后台写入、隐去 API Key、只留最近 10 个） |
 | `SubtitleOverlay.kt` | 悬浮字幕条 |
 | `LineBuffer.kt` | 把逐字返回的文字拼成句子 |

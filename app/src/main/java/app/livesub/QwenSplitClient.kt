@@ -144,6 +144,10 @@ class QwenSplitClient(
                     "识别连接 #$myGen 失败：${t.javaClass.simpleName}: ${t.message} · " +
                         "HTTP ${response?.code} ${body.orEmpty()}"
                 )
+                // 证书不被信任：看看是谁签发的证书，判断是哪个网络或软件在拦截
+                if (TlsCheck.isCertError(t)) {
+                    log("证书诊断：${TlsCheck.describePeer(WS_HOSTS[regionIndex.coerceIn(WS_HOSTS.indices)].removePrefix("wss://"))}")
+                }
                 val reason = listOfNotNull(
                     body?.let { extractMessage(it) },
                     response?.message?.takeIf { it.isNotBlank() },
@@ -556,7 +560,8 @@ class QwenSplitClient(
 
     private fun isFatal(code: Int, reason: String): Boolean {
         val r = reason.lowercase()
-        return code == 400 || code == 401 || code == 403 || code == 404 ||
+        return TlsCheck.isCertError(reason) ||
+            code == 400 || code == 401 || code == 403 || code == 404 ||
             r.contains("invalidapikey") || r.contains("invalid api") || r.contains("api key") ||
             r.contains("api-key") || r.contains("arrearage") || r.contains("accessdenied") ||
             r.contains("access denied") || r.contains("model_not_found") ||
@@ -567,6 +572,7 @@ class QwenSplitClient(
     private fun friendlyError(code: Int, reason: String): String {
         val r = reason.lowercase()
         return when {
+            TlsCheck.isCertError(reason) -> TlsCheck.FRIENDLY
             r.contains("arrearage") ->
                 "阿里云账户欠费或免费额度已用完，请到百炼控制台查看。"
             code == 401 || r.contains("invalidapikey") || r.contains("invalid api") ||
