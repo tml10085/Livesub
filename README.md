@@ -7,13 +7,15 @@
 - **Google Gemini**：Live Translate（`gemini-3.5-live-translate-preview`），70 多种语言。「视频语言」只作为原文识别的语言提示，翻译的源语言总是自动识别。
 - **阿里 通义千问 Qwen**：实时音视频翻译（`qwen3.8-livetranslate-flash-realtime` 或 `qwen3.5-livetranslate-flash-realtime`），60 种语言。地域可选中国大陆（北京）或国际（新加坡），Key 要和地域对应。只请求文字输出，不回传译文语音。「视频语言」只对 Qwen3.5 生效。
 - **阿里 通义千问 + 实时原文**（推荐）：同时连两路。实时语音识别（`qwen3-asr-flash-realtime`）负责字幕条最下面的「正在说」一行，说话的同时逐字出现；「正在说」下面再跟一行临时译文：用文字翻译模型（`qwen-mt-flash`）对这半句反复翻译，一句话没说完就能看到大概意思，会不断更新、可能不准。通义千问同传（上面选的模型）一句说完后给出准确的原文和译文，成对显示在上面。两者分开显示，是因为实时识别比译文早好几秒，放在一起会让人把下一句的原文当成上一句译文的原文。实时识别这一路出问题时只是少了「正在说」一行，翻译不受影响。
-- **阿里 通义千问 + 本地原文**（实验）：成对的原文和译文同上；「正在说」一行由手机上的本地模型 NVIDIA Nemotron 3.5 ASR Streaming 0.6B（int8，经 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 运行）逐字识别，不联网、几乎没有延迟，也少了一路上传。日、韩、英等 26 种语言，中文效果一般。模型约 650 MB，在「翻译服务与 Key」里从 huggingface.co 下载：断了自动接着下，下完核对 SHA-256。只支持 64 位 ARM 手机。
+- **阿里 通义千问 + 本地原文**（实验）：成对的原文和译文同上；「正在说」一行由手机上的本地模型识别（经 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 运行），不联网、几乎没有延迟，也少了一路上传。可选两个模型：**SenseVoice Small**（阿里开源，中日韩英粤，约 230 MB，推荐）整段识别，配合语音检测（Silero VAD）做伪流式，说话时约每 0.5 秒刷新一次，韩语实测比 Nemotron 准得多、抗背景音；**Nemotron 3.5 ASR Streaming 0.6B**（NVIDIA，26 种语言，约 650 MB）真流式逐字出。模型在「翻译服务与 Key」里从 huggingface.co 下载：断了自动接着下，下完核对 SHA-256。只支持 64 位 ARM 手机。
 
 断线或换连接时，录到的声音会先存着（最多约 4–5 秒），连上后补发。网络慢时按网速逐块发送，连接里最多排约 2 秒的声音，宁可丢掉一点旧声音，也不让字幕越拖越晚；连续 10 秒追不上就换一条新连接。
 
 用阿里的两种方式时，声音先在手机上压缩成 Opus（约 24 kbps）再上传，流量约为原始声音的十分之一，跨境线路慢时也传得动。服务器不接受时自动改回原始 PCM。
 
 ## 运行日志
+
+「权限与帮助」里还可以打开「保存测试录音」（默认关闭）：每次开始翻译时把前 5 分钟送去识别的声音存成 WAV（约 10 MB，只留最近 2 段），可以导出，用真实直播声音对比不同识别模型。
 
 设置页「权限与帮助」里可以打开「保存运行日志」（默认打开）。每次开始翻译新建一个日志文件，只保留最近 10 个，不含 API Key。
 「导出最近一次日志」会把文件复制到手机的 下载/Livesub 文件夹并弹出分享菜单。日志记录连接过程和断线原因、原文和译文片段、服务器的提示和报错、每 10 秒的声音电平。
@@ -56,8 +58,13 @@
 | `HybridClient.kt` | 混合模式：通义千问同传出译文 + 实时原文（云端或本地） |
 | `LiveTranslator.kt` | 临时译文：对「正在说」的半句话反复做文字翻译 |
 | `LocalAsrClient.kt` | 本地原文：在手机上用 Nemotron 流式识别 |
-| `LocalAsrModel.kt` | 本地识别模型的文件清单和下载（断点续传） |
+| `SenseVoiceAsrClient.kt` | 本地原文：SenseVoice + 语音检测做伪流式识别 |
+| `KoreanText.kt` | 修正 SenseVoice 韩语输出里多出来的空格；去掉混进来的日文假名 |
+| `AutoGain.kt` | 本地识别前把过小的声音放大 |
+| `WavRecorder.kt` | 测试录音：把前 5 分钟的声音存成 WAV |
+| `LocalAsrModel.kt` | 本地识别模型（SenseVoice、Nemotron）的文件清单和下载（断点续传） |
 | `com/k2fsa/sherpa/onnx/` | sherpa-onnx 1.13.3 的 Kotlin 接口（原样拷贝） |
+| `assets/silero_vad.onnx` | Silero 语音检测模型（约 630 KB） |
 | `AudioBacklog.kt` | 断线期间暂存音频，按网速逐块发送并控制延迟 |
 | `AliAudio.kt` | 阿里两种连接共用的上传：Opus / PCM 自动选择、小发送缓冲、测量服务器落后多少 |
 | `OpusEncoder.kt` | 用手机自带的编码器把声音压成 Opus |
@@ -72,4 +79,6 @@
 
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 1.13.3（Apache-2.0）：`app/src/main/jniLibs/arm64-v8a/libsherpa-onnx-jni.so` 和 Kotlin 接口。库文件取自 [EyeOpener-Translator](https://github.com/zt-Fang/EyeOpener-Translator)（Apache-2.0）仓库中同版本的官方 Android 构建。
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime)（MIT）：`libonnxruntime.so`。
+- [Silero VAD](https://github.com/snakers4/silero-vad)（MIT）：`app/src/main/assets/silero_vad.onnx`，取自 EyeOpener-Translator 仓库。
+- 识别模型 [SenseVoice Small](https://github.com/FunAudioLLM/SenseVoice)（FunASR 模型许可），使用 sherpa-onnx 作者导出的 [int8 版本](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17)。不随 App 分发，由用户在 App 内下载。
 - 识别模型 [NVIDIA Nemotron 3.5 ASR Streaming 0.6B](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)（OpenMDW-1.1），使用 sherpa-onnx 作者导出的 [int8 版本](https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-320ms-int8-2026-06-11)。不随 App 分发，由用户在 App 内下载。

@@ -154,7 +154,7 @@
 
                     <TextView
                         style="@style/Hint"
-                        android:text="原文在手机上识别，不联网、零延迟；需先下载约 650 MB 模型" />
+                        android:text="原文在手机上识别，不联网、零延迟；需先下载模型（约 230 MB 起）" />
                 </LinearLayout>
 
             </LinearLayout>
@@ -462,6 +462,17 @@
                 <TextView
                     style="@style/Hint"
                     android:text="@string/hint_local_model" />
+
+                <LinearLayout style="@style/Row">
+
+                    <TextView
+                        style="@style/RowLabel"
+                        android:text="模型" />
+
+                    <Spinner
+                        android:id="@+id/localModel"
+                        style="@style/RowSpinner" />
+                </LinearLayout>
 
                 <TextView
                     android:id="@+id/localModelStatus"
@@ -783,6 +794,33 @@
                     <TextView
                         style="@style/NavLabel"
                         android:text="导出最近一次日志" />
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_chevron_right" />
+                </LinearLayout>
+
+                <View style="@style/Divider" />
+
+                <Switch
+                    android:id="@+id/recordAudio"
+                    style="@style/SwitchRow"
+                    android:text="保存测试录音" />
+
+                <TextView
+                    style="@style/Hint"
+                    android:layout_marginBottom="8dp"
+                    android:text="@string/hint_record" />
+
+                <LinearLayout
+                    android:id="@+id/exportRecording"
+                    style="@style/NavRow">
+
+                    <TextView
+                        style="@style/NavLabel"
+                        android:text="导出最近一次测试录音" />
 
                     <ImageView
                         android:layout_width="20dp"

@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private lateinit var qwenKeyEdit: EditText
     private lateinit var regionSpinner: Spinner
     private lateinit var modelSpinner: Spinner
+    private lateinit var localModelSpinner: Spinner
     private lateinit var localModelStatus: TextView
     private lateinit var localModelAction: TextView
     private lateinit var localModelDelete: TextView
@@ -73,6 +74,7 @@ class MainActivity : Activity() {
     private lateinit var permAudioValue: TextView
     private lateinit var permNotifyValue: TextView
     private lateinit var logSwitch: Switch
+    private lateinit var recordSwitch: Switch
 
     private var provider = Prefs.PROVIDER_GEMINI
     private var overlayCheckSkipped = false
@@ -110,6 +112,7 @@ class MainActivity : Activity() {
         qwenKeyEdit = findViewById(R.id.qwenKey)
         regionSpinner = findViewById(R.id.qwenRegion)
         modelSpinner = findViewById(R.id.qwenModel)
+        localModelSpinner = findViewById(R.id.localModel)
         localModelStatus = findViewById(R.id.localModelStatus)
         localModelAction = findViewById(R.id.localModelAction)
         localModelDelete = findViewById(R.id.localModelDelete)
@@ -122,6 +125,7 @@ class MainActivity : Activity() {
         permAudioValue = findViewById(R.id.permAudioValue)
         permNotifyValue = findViewById(R.id.permNotifyValue)
         logSwitch = findViewById(R.id.saveLogs)
+        recordSwitch = findViewById(R.id.recordAudio)
 
         limitContentWidth()
 
@@ -132,6 +136,7 @@ class MainActivity : Activity() {
         colorSpinner.adapter = adapter(Prefs.TEXT_COLOR_LABELS)
         regionSpinner.adapter = adapter(Prefs.QWEN_REGION_LABELS)
         modelSpinner.adapter = adapter(Prefs.QWEN_MODEL_LABELS)
+        localModelSpinner.adapter = adapter(LocalAsrModel.ALL.map { it.label }.toTypedArray())
 
         val prefs = Prefs(this)
         provider = prefs.provider
@@ -146,6 +151,8 @@ class MainActivity : Activity() {
         colorSpinner.setSelection(prefs.textColorIndex)
         originalSwitch.isChecked = prefs.showOriginal
         logSwitch.isChecked = prefs.saveLogs
+        recordSwitch.isChecked = prefs.recordAudio
+        localModelSpinner.setSelection(prefs.localModelIndex)
 
         // ---- 首页 ----
         providerCards.forEachIndexed { index, card ->
@@ -200,17 +207,26 @@ class MainActivity : Activity() {
             )
         }
 
+        localModelSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                refreshLocalModel()
+                refreshHome()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
         localModelAction.setOnClickListener {
-            if (ModelDownloader.running) ModelDownloader.cancel() else ModelDownloader.start(this)
+            if (ModelDownloader.running) ModelDownloader.cancel() else ModelDownloader.start(this, selectedLocalModel())
             refreshLocalModel()
         }
         localModelDelete.setOnClickListener {
             if (ModelDownloader.running) return@setOnClickListener
+            val model = selectedLocalModel()
             AlertDialog.Builder(this)
-                .setTitle("删除本地识别模型？")
-                .setMessage("会释放约 ${ModelDownloader.mb(LocalAsrModel.totalBytes)} MB 空间。之后要用「通义千问 + 本地原文」需要重新下载。")
+                .setTitle("删除 ${model.name}？")
+                .setMessage("会释放约 ${ModelDownloader.mb(model.totalBytes)} MB 空间。之后要用它需要重新下载。")
                 .setPositiveButton("删除") { _, _ ->
-                    LocalAsrModel.delete(this)
+                    model.delete(this)
                     refreshLocalModel()
                     refreshHome()
                 }
@@ -241,6 +257,7 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.appSettingsBtn).setOnClickListener { openAppSettings() }
         findViewById<TextView>(R.id.appSettingsBtnValue).text = "去设置"
         findViewById<View>(R.id.exportLog).setOnClickListener { exportLatestLog() }
+        findViewById<View>(R.id.exportRecording).setOnClickListener { exportLatestRecording() }
 
         applyProviderUi()
         refreshPreview()
@@ -345,7 +362,7 @@ class MainActivity : Activity() {
 
         // 当前翻译方式要用的 Key 填了没有
         val hasKey = activeKey().isNotEmpty()
-        val needModel = provider == Prefs.PROVIDER_QWEN_LOCAL && !LocalAsrModel.isReady(this)
+        val needModel = provider == Prefs.PROVIDER_QWEN_LOCAL && !selectedLocalModel().isReady(this)
         navServiceValue.text = when {
             !hasKey -> "还没填 Key"
             needModel && ModelDownloader.running -> "模型下载中"
@@ -367,20 +384,30 @@ class MainActivity : Activity() {
     }
 
     /** 刷新「本地原文识别模型」卡片：下载进度、按钮文字。 */
+    private fun selectedLocalModel(): LocalAsrModel =
+        LocalAsrModel.ALL[localModelSpinner.selectedItemPosition.coerceIn(LocalAsrModel.ALL.indices)]
+
     private fun refreshLocalModel() {
-        val total = ModelDownloader.mb(LocalAsrModel.totalBytes)
-        val ready = LocalAsrModel.isReady(this)
-        val done = LocalAsrModel.downloadedBytes(this)
-        val error = ModelDownloader.error
+        val model = selectedLocalModel()
+        val total = ModelDownloader.mb(model.totalBytes)
+        val ready = model.isReady(this)
+        val done = model.downloadedBytes(this)
+        val busyOther = ModelDownloader.running && ModelDownloader.model !== model
+        val downloading = ModelDownloader.running && !busyOther
+        val error = if (ModelDownloader.model === model) ModelDownloader.error else null
         localModelStatus.setTextColor(getColor(R.color.text_primary))
         when {
+            busyOther -> {
+                localModelStatus.text = "另一个模型正在下载（${ModelDownloader.model?.name}），下完再下这个"
+                localModelAction.text = ""
+            }
             ModelDownloader.verifying -> {
                 localModelStatus.text = "正在核对文件…"
                 localModelAction.text = "暂停"
             }
-            ModelDownloader.running -> {
+            downloading -> {
                 localModelStatus.text =
-                    "下载中：${ModelDownloader.mb(done)} / $total MB（${done * 100 / LocalAsrModel.totalBytes}%）" +
+                    "下载中：${ModelDownloader.mb(done)} / $total MB（${done * 100 / model.totalBytes}%）" +
                         "\n请保持本页面打开，切到后台可能被系统暂停"
                 localModelAction.text = "暂停"
             }
@@ -410,7 +437,7 @@ class MainActivity : Activity() {
         }
         localModelAction.visibility = if (localModelAction.text.isEmpty()) View.GONE else View.VISIBLE
         localModelDelete.visibility =
-            if (!ModelDownloader.running && (ready || done > 0)) View.VISIBLE else View.GONE
+            if (!downloading && !busyOther && (ready || done > 0)) View.VISIBLE else View.GONE
     }
 
     private fun refreshStatus() {
@@ -480,6 +507,8 @@ class MainActivity : Activity() {
         prefs.textColorIndex = colorSpinner.selectedItemPosition
         prefs.showOriginal = originalSwitch.isChecked
         prefs.saveLogs = logSwitch.isChecked
+        prefs.recordAudio = recordSwitch.isChecked
+        prefs.localModelIndex = localModelSpinner.selectedItemPosition
     }
 
     // ================= 字幕外观 =================
@@ -569,6 +598,40 @@ class MainActivity : Activity() {
         }
     }
 
+    /** 把最近一次测试录音复制到“下载/Livesub”，然后弹出分享菜单。 */
+    private fun exportLatestRecording() {
+        if (CaptureService.running) {
+            toast("请先停止翻译，录音结束后再导出")
+            return
+        }
+        val file = WavRecorder.latest(this)
+        if (file == null) {
+            toast("还没有测试录音：打开“保存测试录音”后开始翻译一次")
+            return
+        }
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+                put(MediaStore.MediaColumns.MIME_TYPE, "audio/wav")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Livesub")
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("无法创建文件")
+            contentResolver.openOutputStream(uri).use { out ->
+                requireNotNull(out) { "无法写入文件" }
+                file.inputStream().use { it.copyTo(out) }
+            }
+            toast("已保存到：下载/Livesub/${file.name}")
+            val share = Intent(Intent.ACTION_SEND)
+                .setType("audio/wav")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(share, "发送测试录音"))
+        } catch (e: Exception) {
+            toast("导出失败：${e.message}")
+        }
+    }
+
     // ================= 开始翻译 =================
 
     private fun onStartClicked() {
@@ -581,7 +644,7 @@ class MainActivity : Activity() {
             (if (qwen) qwenKeyEdit else geminiKeyEdit).requestFocus()
             return
         }
-        if (provider == Prefs.PROVIDER_QWEN_LOCAL && !LocalAsrModel.isReady(this)) {
+        if (provider == Prefs.PROVIDER_QWEN_LOCAL && !selectedLocalModel().isReady(this)) {
             toast(if (ModelDownloader.running) "本地识别模型还在下载，请稍等" else "请先下载本地识别模型")
             showPage(PAGE_SERVICE)
             return

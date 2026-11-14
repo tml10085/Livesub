@@ -11,55 +11,88 @@ import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
 /**
- * 本地原文识别用的模型：NVIDIA Nemotron 3.5 ASR Streaming 0.6B（int8，320 ms 一块），
- * 由 sherpa-onnx 作者导出成手机能跑的格式。支持日、韩、英等 26 种语言，中文效果一般。
- * 模型约 680 MB，不放进安装包，第一次使用前在 App 里下载。
+ * 本地原文识别用的模型。不放进安装包，第一次使用前在 App 里下载（模型都由 sherpa-onnx 作者导出）。
+ *
+ * - SenseVoice Small（阿里开源，中日韩英粤，约 230 MB）：整段识别的模型，配合语音检测做“伪流式”。
+ *   实测韩语比 Nemotron 准得多、抗噪声，也快得多。
+ * - Nemotron 3.5 ASR Streaming 0.6B（NVIDIA，26 种语言，约 650 MB）：真正的流式模型。
  */
-object LocalAsrModel {
-    const val NAME = "Nemotron 3.5 ASR Streaming 0.6B"
-
-    private const val DIR = "nemotron-3.5-asr-streaming-0.6b-320ms-int8-2026-06-11"
-    private const val BASE_URL =
-        "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-320ms-int8-2026-06-11/resolve/main/"
-
+class LocalAsrModel(
+    /** 设置里存的名字，不能改。 */
+    val id: String,
+    val name: String,
+    /** 设置页里显示的选项。 */
+    val label: String,
+    private val dirName: String,
+    val downloadUrl: String,
+    val files: List<ModelFile>,
+) {
     /** sha256 用来在下完后核对内容：文件坏了的话识别引擎会直接崩溃，App 拦不住。 */
     class ModelFile(val name: String, val size: Long, val sha256: String)
 
-    val FILES = listOf(
-        ModelFile(
-            "encoder.int8.onnx", 657_601_518L,
-            "f79c3fcc149f268b54b7d5754bdc2ba5c47c16b1fc70d15728a56f6efbf60ca5",
-        ),
-        ModelFile(
-            "decoder.int8.onnx", 14_978_075L,
-            "19f9c98fc6d0a2c33a65a43b36fdb2e914c26c0aa9764be3aebc502a1e982fb0",
-        ),
-        ModelFile(
-            "joiner.int8.onnx", 9_504_438L,
-            "4101c7c679a0bc30483794b27a059e34e79232aa2068d78d51231a22c8b0d7ce",
-        ),
-        ModelFile(
-            "tokens.txt", 131_440L,
-            "729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a",
-        ),
-    )
+    val totalBytes: Long = files.sumOf { it.size }
 
-    const val DOWNLOAD_URL = BASE_URL
-
-    val totalBytes: Long = FILES.sumOf { it.size }
-
-    fun dir(context: Context) = File(context.filesDir, "models/$DIR")
+    fun dir(context: Context) = File(context.filesDir, "models/$dirName")
 
     fun file(context: Context, name: String) = File(dir(context), name)
 
     /** 所有文件都下完了。文件只有在大小和内容都核对过之后才会改成正式的名字。 */
-    fun isReady(context: Context): Boolean = FILES.all { file(context, it.name).length() == it.size }
+    fun isReady(context: Context): Boolean = files.all { file(context, it.name).length() == it.size }
 
     /** 已经下了多少字节（含没下完的部分，用于显示进度）。 */
-    fun downloadedBytes(context: Context): Long = ModelDownloader.downloadedBytes(dir(context), FILES)
+    fun downloadedBytes(context: Context): Long = ModelDownloader.downloadedBytes(dir(context), files)
 
     fun delete(context: Context) {
         dir(context).deleteRecursively()
+    }
+
+    companion object {
+        val SENSEVOICE = LocalAsrModel(
+            id = "sensevoice",
+            name = "SenseVoice Small",
+            label = "SenseVoice（推荐）",
+            dirName = "sense-voice-zh-en-ja-ko-yue-int8-2024-07-17",
+            downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/",
+            files = listOf(
+                ModelFile(
+                    "model.int8.onnx", 239_233_841L,
+                    "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+                ),
+                ModelFile(
+                    "tokens.txt", 315_894L,
+                    "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+                ),
+            ),
+        )
+
+        val NEMOTRON = LocalAsrModel(
+            id = "nemotron",
+            name = "Nemotron 3.5 ASR Streaming 0.6B",
+            label = "Nemotron",
+            dirName = "nemotron-3.5-asr-streaming-0.6b-320ms-int8-2026-06-11",
+            downloadUrl = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-320ms-int8-2026-06-11/resolve/main/",
+            files = listOf(
+                ModelFile(
+                    "encoder.int8.onnx", 657_601_518L,
+                    "f79c3fcc149f268b54b7d5754bdc2ba5c47c16b1fc70d15728a56f6efbf60ca5",
+                ),
+                ModelFile(
+                    "decoder.int8.onnx", 14_978_075L,
+                    "19f9c98fc6d0a2c33a65a43b36fdb2e914c26c0aa9764be3aebc502a1e982fb0",
+                ),
+                ModelFile(
+                    "joiner.int8.onnx", 9_504_438L,
+                    "4101c7c679a0bc30483794b27a059e34e79232aa2068d78d51231a22c8b0d7ce",
+                ),
+                ModelFile(
+                    "tokens.txt", 131_440L,
+                    "729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a",
+                ),
+            ),
+        )
+
+        /** 设置页里的顺序。 */
+        val ALL = listOf(SENSEVOICE, NEMOTRON)
     }
 }
 
@@ -74,6 +107,9 @@ object ModelDownloader {
     @Volatile var running = false
         private set
     @Volatile var verifying = false
+        private set
+    /** 正在下载的是哪个模型。 */
+    @Volatile var model: LocalAsrModel? = null
         private set
     @Volatile var error: String? = null
         private set
@@ -92,16 +128,17 @@ object ModelDownloader {
             .build()
     }
 
-    fun start(context: Context) {
+    fun start(context: Context, which: LocalAsrModel) {
         if (running) return
-        val dir = LocalAsrModel.dir(context.applicationContext)
+        val dir = which.dir(context.applicationContext)
+        model = which
         running = true
         cancelled = false
         error = null
         notifyNow()
         Thread({
             try {
-                downloadAll(dir, LocalAsrModel.DOWNLOAD_URL, LocalAsrModel.FILES)
+                downloadAll(dir, which.downloadUrl, which.files)
             } catch (e: Exception) {
                 if (!cancelled) error = describe(e)
             } finally {

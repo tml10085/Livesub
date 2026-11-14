@@ -68,7 +68,17 @@ class HybridClient(
 
             // 实时原文比译文早出来，单独作为“正在说”显示，不和译文配对
             override fun onInput(text: String) {
-                if (asrFailed || text.isBlank()) return
+                if (asrFailed) return
+                if (text.isBlank()) {
+                    // 这一段最后没有识别出文字（比如只是背景歌声）：把显示过的临时原文和译文收起
+                    synchronized(liveTail) {
+                        liveTail.onLive("", true)
+                        liveTranslator.reset()
+                        listener.onLiveTranslation("")
+                        listener.onLive("", true)
+                    }
+                    return
+                }
                 showLive(text, true)
             }
 

@@ -32,6 +32,8 @@ class CaptureService : Service(), Translator.Listener {
     private var record: AudioRecord? = null
     private var captureThread: Thread? = null
     @Volatile private var capturing = false
+    /** 测试录音（设置里打开时才有）。只在录音线程上写。 */
+    private var recorder: WavRecorder? = null
     @Volatile private var translator: Translator? = null
     private var overlay: SubtitleOverlay? = null
     private val translated = LineBuffer()
@@ -89,7 +91,7 @@ class CaptureService : Service(), Translator.Listener {
             this, prefs.saveLogs, prefs.activeKey,
             listOf(
                 when {
-                    local -> "服务：通义千问 + 本地原文 · 翻译：${prefs.qwenModel} · 正在说：${LocalAsrModel.NAME}（手机本地） · 临时译文：${LiveTranslator.MODEL}" +
+                    local -> "服务：通义千问 + 本地原文 · 翻译：${prefs.qwenModel} · 正在说：${prefs.localModel.name}（手机本地） · 临时译文：${LiveTranslator.MODEL}" +
                         " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
                     split -> "服务：通义千问 + 实时原文 · 翻译：${prefs.qwenModel} · 正在说：${QwenAsrClient.ASR_MODEL} · 临时译文：${LiveTranslator.MODEL}" +
                         " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
@@ -138,7 +140,13 @@ class CaptureService : Service(), Translator.Listener {
                 local -> HybridClient(
                     prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
                     prefs.sourceLangCode, this, prefs.mtLangName
-                ) { l -> LocalAsrClient(this, prefs.sourceLangCode, l) }
+                ) { l ->
+                    if (prefs.localModel === LocalAsrModel.SENSEVOICE) {
+                        SenseVoiceAsrClient(this, prefs.sourceLangCode, l)
+                    } else {
+                        LocalAsrClient(this, prefs.sourceLangCode, l)
+                    }
+                }
                 split -> HybridClient(
                     prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
                     prefs.sourceLangCode, this, prefs.mtLangName
@@ -242,6 +250,7 @@ class CaptureService : Service(), Translator.Listener {
         record = audio
         capturing = true
         val inRate = rate
+        recorder = if (Prefs(this).recordAudio) WavRecorder.start(this) else null
         captureThread = Thread(Runnable { captureLoop(audio, inRate) }, "audio-capture").also {
             it.start()
         }
@@ -296,6 +305,7 @@ class CaptureService : Service(), Translator.Listener {
                 statPeak = 0
             }
             translator?.sendAudio(bytes)
+            recorder?.write(bytes)
         }
     }
 
@@ -417,6 +427,8 @@ class CaptureService : Service(), Translator.Listener {
         }
         captureThread?.join(500)
         captureThread = null
+        recorder?.close()
+        recorder = null
         record?.release()
         record = null
 

@@ -33,6 +33,19 @@ class Prefs(context: Context) {
         get() = sp.getInt("sourceLang", 0).coerceIn(SOURCE_LANG_CODES.indices)
         set(value) = sp.edit().putInt("sourceLang", value).apply()
 
+    /** 本地原文用哪个模型（LocalAsrModel.ALL 里的下标）。 */
+    var localModelIndex: Int
+        get() = sp.getInt("localModel", 0).coerceIn(LocalAsrModel.ALL.indices)
+        set(value) = sp.edit().putInt("localModel", value).apply()
+
+    val localModel: LocalAsrModel
+        get() = LocalAsrModel.ALL[localModelIndex]
+
+    /** 保存测试录音：把开始翻译后的前几分钟声音存成 WAV，方便拿去测试识别模型。 */
+    var recordAudio: Boolean
+        get() = sp.getBoolean("recordAudio", false)
+        set(value) = sp.edit().putBoolean("recordAudio", value).apply()
+
     var langIndex: Int
         get() = sp.getInt("langIndex", 0)
         set(value) = sp.edit().putInt("langIndex", value).apply()
