@@ -38,9 +38,13 @@ class CaptureService : Service(), Translator.Listener {
     private val source = LineBuffer()
     /** “正在说”的原文（混合模式）。 */
     private var liveText = ""
+    private var liveTranslation = ""
+    private var liveDone = false
     private val clearLive = Runnable {
         liveText = ""
+        liveTranslation = ""
         overlay?.setLive("")
+        overlay?.setLiveTranslation("")
     }
     private var stopping = false
     private var lastStatus = ""
@@ -80,9 +84,9 @@ class CaptureService : Service(), Translator.Listener {
             this, prefs.saveLogs, prefs.activeKey,
             listOf(
                 when {
-                    local -> "服务：通义千问 + 本地原文 · 翻译：${prefs.qwenModel} · 原文：${LocalAsrModel.NAME}（手机本地）" +
+                    local -> "服务：通义千问 + 本地原文 · 翻译：${prefs.qwenModel} · 正在说：${LocalAsrModel.NAME}（手机本地） · 临时译文：${LiveTranslator.MODEL}" +
                         " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
-                    split -> "服务：通义千问 + 实时原文 · 翻译：${prefs.qwenModel} · 原文：${QwenAsrClient.ASR_MODEL}" +
+                    split -> "服务：通义千问 + 实时原文 · 翻译：${prefs.qwenModel} · 正在说：${QwenAsrClient.ASR_MODEL} · 临时译文：${LiveTranslator.MODEL}" +
                         " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
                     qwen -> "服务：通义千问 · 模型：${prefs.qwenModel} · 地域：${prefs.qwenRegionLabel}" +
                         " · 源语言：$sourceLabel（仅 Qwen3.5 生效）"
@@ -128,11 +132,11 @@ class CaptureService : Service(), Translator.Listener {
             translator = when {
                 local -> HybridClient(
                     prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
-                    prefs.sourceLangCode, this
+                    prefs.sourceLangCode, this, prefs.mtLangName
                 ) { l -> LocalAsrClient(this, prefs.sourceLangCode, l) }
                 split -> HybridClient(
                     prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
-                    prefs.sourceLangCode, this
+                    prefs.sourceLangCode, this, prefs.mtLangName
                 )
                 qwen -> QwenLiveClient(
                     prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
@@ -346,10 +350,25 @@ class CaptureService : Service(), Translator.Listener {
     override fun onLive(text: String, done: Boolean) {
         main.post {
             main.removeCallbacks(clearLive)
+            // 上一段已经说完、现在是新的一段：上一段的临时译文不再适用
+            if (liveDone && liveTranslation.isNotEmpty()) {
+                liveTranslation = ""
+                overlay?.setLiveTranslation("")
+            }
+            liveDone = done
             liveText = text
             overlay?.setLive(text)
             // 说完的一段再留几秒就收起：它的译文这时通常已经成对显示在上面了
             if (done && text.isNotEmpty()) main.postDelayed(clearLive, LIVE_LINGER_MS)
+        }
+    }
+
+    override fun onLiveTranslation(text: String) {
+        main.post {
+            // “正在说”已经收起了：迟到的临时译文不再显示
+            if (liveText.isEmpty() && text.isNotEmpty()) return@post
+            liveTranslation = text
+            overlay?.setLiveTranslation(text)
         }
     }
 
@@ -406,6 +425,8 @@ class CaptureService : Service(), Translator.Listener {
         source.clear()
         main.removeCallbacks(clearLive)
         liveText = ""
+        liveTranslation = ""
+        liveDone = false
         // 启动途中失败（running 还没变成 true）也要结束日志会话；没开始的会话调用它不会写任何东西
         LogStore.endSession(lastError?.let { "出错：$it" } ?: "用户停止")
         running = false
@@ -452,6 +473,7 @@ class CaptureService : Service(), Translator.Listener {
         fresh.setStatus(lastStatus)
         fresh.setOriginal(source.latest(60))
         fresh.setLive(liveText)
+        fresh.setLiveTranslation(liveTranslation)
         if (translated.previous.isNotEmpty() || translated.currentText.isNotEmpty()) {
             fresh.setTranslation(translated.previous, translated.currentText)
         }

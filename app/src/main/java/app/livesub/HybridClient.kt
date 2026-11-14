@@ -9,7 +9,8 @@ package app.livesub
  *
  * 流式识别比译文早好几秒，下一句的原文常常和上一句的译文同时出现，放在一起会让人以为它们是一对。
  * 所以分开显示：同传自己的原文（和译文同时到、一一对应，也更准）和译文成对；
- * 流式识别的文字单独作为“正在说”的一行（onLive）。
+ * 流式识别的文字单独作为“正在说”的一行（onLive），下面再跟一行它的临时译文（LiveTranslator，
+ * 用很快的文字翻译模型反复翻译这半句），让人在一句话说完前就能看到大概意思。
  *
  * 流式识别这一路出了无法恢复的问题时，只是少了“正在说”这一行，翻译不受影响。
  */
@@ -20,6 +21,8 @@ class HybridClient(
     targetLang: String,
     sourceLang: String,
     private val listener: Translator.Listener,
+    /** 临时译文的目标语言（英文语言名，如 Chinese）。 */
+    liveTargetLang: String,
     createOriginal: (Translator.Listener) -> Translator = { l -> QwenAsrClient(apiKey, regionIndex, sourceLang, l) },
 ) : Translator {
 
@@ -44,10 +47,16 @@ class HybridClient(
 
             override fun onFatal(message: String) {
                 asr.stop()
+                liveTranslator.stop()
                 listener.onFatal(message)
             }
         },
     )
+
+    /** “正在说”的半句话的临时译文。 */
+    private val liveTranslator = LiveTranslator.dashScope(apiKey, regionIndex, sourceLang, liveTargetLang) { text ->
+        if (!asrFailed) listener.onLiveTranslation(text)
+    }
 
     private val asr = createOriginal(
         object : Translator.Listener {
@@ -56,11 +65,15 @@ class HybridClient(
 
             // 实时原文比译文早出来，单独作为“正在说”显示，不和译文配对
             override fun onInput(text: String) {
-                if (!asrFailed && text.isNotBlank()) listener.onLive(text.trim(), true)
+                if (asrFailed || text.isBlank()) return
+                listener.onLive(text.trim(), true)
+                liveTranslator.update(text, true)
             }
 
             override fun onInputPreview(text: String) {
-                if (!asrFailed && text.isNotBlank()) listener.onLive(text.trim(), false)
+                if (asrFailed || text.isBlank()) return
+                listener.onLive(text.trim(), false)
+                liveTranslator.update(text, false)
             }
 
             override fun onOutput(text: String) {}
@@ -78,6 +91,7 @@ class HybridClient(
     override fun start() {
         translator.start()
         asr.start()
+        liveTranslator.start()
     }
 
     override fun sendAudio(pcm: ByteArray) {
@@ -88,5 +102,6 @@ class HybridClient(
     override fun stop() {
         translator.stop()
         asr.stop()
+        liveTranslator.stop()
     }
 }

@@ -132,6 +132,10 @@ class Prefs(context: Context) {
     val langCode: String
         get() = LANG_CODES[langIndex.coerceIn(LANG_CODES.indices)]
 
+    /** 文字翻译模型（临时译文）用的目标语言名。 */
+    val mtLangName: String
+        get() = MT_LANG_NAMES[langIndex.coerceIn(MT_LANG_NAMES.indices)]
+
     /** Qwen 用的目标语言代码（Qwen 没有单独的繁体中文代码）。 */
     val qwenLangCode: String
         get() = QWEN_LANG_CODES[langIndex.coerceIn(QWEN_LANG_CODES.indices)]
@@ -189,6 +193,7 @@ class Prefs(context: Context) {
         val LANG_LABELS = arrayOf("简体中文", "繁體中文", "English", "Dansk")
         val LANG_CODES = arrayOf("zh-Hans", "zh-Hant", "en", "da")
         val QWEN_LANG_CODES = arrayOf("zh", "zh", "en", "da")
+        val MT_LANG_NAMES = arrayOf("Chinese", "Traditional Chinese", "English", "Danish")
 
         private val LEGACY_OVERLAY_KEYS = listOf("overlayX", "overlayY", "overlayW", "overlayH")
 

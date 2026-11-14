@@ -31,6 +31,9 @@ interface Translator {
          */
         fun onLive(text: String, done: Boolean) {}
 
+        /** “正在说”那半句的临时译文，会被反复更新；空字符串 = 收起。 */
+        fun onLiveTranslation(text: String) {}
+
         /** 一句话翻译完了。 */
         fun onTurnComplete()
 
