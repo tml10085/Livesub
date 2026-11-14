@@ -68,30 +68,46 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("showOriginal", true)
         set(value) = sp.edit().putBoolean("showOriginal", value).apply()
 
-    /** 字幕条的位置和大小（像素），-1 表示用默认值；高度默认随文字自动变化。 */
-    var overlayX: Int
-        get() = sp.getInt("overlayX", -1)
-        set(value) = sp.edit().putInt("overlayX", value).apply()
+    /**
+     * 字幕条的位置和大小（像素）按屏幕分别保存：竖屏、横屏、折叠屏的外屏和内屏各记各的，
+     * 切换屏幕时用对应的那一份。screen 是“宽x高”，例如 1080x2400。
+     * 返回 [x, y, 宽, 高]，-1 表示没存过（用默认值）；高度默认随文字自动变化。
+     * 旧版本不分屏幕、只存一份：升级后第一次用到时，把它算作当前这块屏幕的，之后不再沿用，
+     * 免得在别的屏幕（比如折叠屏展开后）套用不合适的位置。
+     */
+    fun overlayGeometry(screen: String): IntArray {
+        if (LEGACY_OVERLAY_KEYS.any { sp.contains(it) }) {
+            val editor = sp.edit()
+            for ((legacy, suffix) in LEGACY_OVERLAY_KEYS.zip(listOf("x", "y", "w", "h"))) {
+                val value = sp.getInt(legacy, -1)
+                if (value >= 0 && !sp.contains("ov_${screen}_$suffix")) editor.putInt("ov_${screen}_$suffix", value)
+                editor.remove(legacy)
+            }
+            editor.commit()
+        }
+        return intArrayOf(
+            sp.getInt("ov_${screen}_x", -1),
+            sp.getInt("ov_${screen}_y", -1),
+            sp.getInt("ov_${screen}_w", -1),
+            sp.getInt("ov_${screen}_h", -1),
+        )
+    }
 
-    var overlayY: Int
-        get() = sp.getInt("overlayY", -1)
-        set(value) = sp.edit().putInt("overlayY", value).apply()
+    fun saveOverlayPosition(screen: String, x: Int, y: Int) {
+        sp.edit().putInt("ov_${screen}_x", x).putInt("ov_${screen}_y", y).apply()
+    }
 
-    var overlayW: Int
-        get() = sp.getInt("overlayW", -1)
-        set(value) = sp.edit().putInt("overlayW", value).apply()
+    fun saveOverlaySize(screen: String, w: Int, h: Int) {
+        sp.edit().putInt("ov_${screen}_w", w).putInt("ov_${screen}_h", h).apply()
+    }
 
-    var overlayH: Int
-        get() = sp.getInt("overlayH", -1)
-        set(value) = sp.edit().putInt("overlayH", value).apply()
-
+    /** 所有屏幕的字幕条都还原成默认大小和位置。 */
     fun resetOverlayGeometry() {
-        sp.edit()
-            .putInt("overlayX", -1)
-            .putInt("overlayY", -1)
-            .putInt("overlayW", -1)
-            .putInt("overlayH", -1)
-            .apply()
+        val editor = sp.edit()
+        for (key in sp.all.keys) {
+            if (key.startsWith("ov_") || key in LEGACY_OVERLAY_KEYS) editor.remove(key)
+        }
+        editor.apply()
     }
 
     /** 当前服务商用的 Key。 */
@@ -172,6 +188,8 @@ class Prefs(context: Context) {
         val LANG_CODES = arrayOf("zh-Hans", "zh-Hant", "en", "da")
         val QWEN_LANG_CODES = arrayOf("zh", "zh", "en", "da")
         val MT_LANG_NAMES = arrayOf("Chinese", "Traditional Chinese", "English", "Danish")
+
+        private val LEGACY_OVERLAY_KEYS = listOf("overlayX", "overlayY", "overlayW", "overlayH")
 
         val SIZE_LABELS = arrayOf("小", "中", "大", "特大")
         val SIZES = floatArrayOf(15f, 18f, 22f, 26f)

@@ -37,6 +37,9 @@ class CaptureService : Service(), Translator.Listener {
     private val translated = LineBuffer()
     private val source = LineBuffer()
     private var stopping = false
+    private var lastStatus = ""
+    /** 建字幕条时的屏幕（宽x高@密度），变了就重建。 */
+    private var overlayScreen = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -110,7 +113,9 @@ class CaptureService : Service(), Translator.Listener {
                             "（小米：应用设置 → 权限管理 → 其他权限 → 显示悬浮窗）"
                     )
                 }
-                it.setStatus(if (qwen || split) "正在连接阿里云…" else "正在连接 Gemini…")
+                lastStatus = if (qwen || split) "正在连接阿里云…" else "正在连接 Gemini…"
+                it.setStatus(lastStatus)
+                overlayScreen = currentScreen()
             }
             translator = when {
                 split -> QwenSplitClient(
@@ -291,7 +296,10 @@ class CaptureService : Service(), Translator.Listener {
     // ---- 翻译服务回调（在网络线程上，转到主线程更新界面）----
 
     override fun onStatus(text: String) {
-        main.post { overlay?.setStatus(text) }
+        main.post {
+            lastStatus = text
+            overlay?.setStatus(text)
+        }
     }
 
     override fun onInput(text: String) {
@@ -391,9 +399,37 @@ class CaptureService : Service(), Translator.Listener {
         stopSelf()
     }
 
+    private fun currentScreen(): String {
+        val m = resources.displayMetrics
+        return "${m.widthPixels}x${m.heightPixels}@${m.densityDpi}"
+    }
+
+    /**
+     * 旋转、折叠、展开或显示大小改变时，按新屏幕重新建一个字幕条：
+     * 尺寸、字号按新的屏幕密度重算，位置和大小用这块屏幕上次保存的那一份。
+     */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        overlay?.relayout()
+        val old = overlay ?: return
+        val screen = currentScreen()
+        if (screen == overlayScreen) return
+        LogStore.log("overlay", "屏幕变化 $overlayScreen → $screen，重建字幕条")
+        overlayScreen = screen
+        old.hide()
+        val fresh = SubtitleOverlay(this, Prefs(this)) { stopAll() }
+        try {
+            fresh.show()
+        } catch (e: Exception) {
+            LogStore.log("overlay", "重建字幕条失败：${e.message}")
+            fail("无法显示悬浮字幕：${e.message}")
+            return
+        }
+        fresh.setStatus(lastStatus)
+        fresh.setOriginal(source.latest(60))
+        if (translated.previous.isNotEmpty() || translated.currentText.isNotEmpty()) {
+            fresh.setTranslation(translated.previous, translated.currentText)
+        }
+        overlay = fresh
     }
 
     override fun onDestroy() {

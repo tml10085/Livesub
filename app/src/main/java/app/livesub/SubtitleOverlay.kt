@@ -23,7 +23,9 @@ import android.widget.TextView
  * 浮在所有 App 上方的字幕条：
  * - 拖动字幕条任意位置可以移动；
  * - 拖动右下角的 ◢ 可以调整宽度和高度；
- * - 大小和位置会保存，下次启动沿用。没调过高度时，高度随文字自动变化。
+ * - 大小和位置按屏幕分别保存（竖屏、横屏、折叠屏内外屏各记各的），下次沿用。
+ *   没调过高度时，高度随文字自动变化。
+ * 屏幕大小或密度变了（旋转、折叠、展开）时，CaptureService 会重新建一个字幕条。
  */
 class SubtitleOverlay(
     private val context: Context,
@@ -169,8 +171,7 @@ class SubtitleOverlay(
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    prefs.overlayX = params.x
-                    prefs.overlayY = params.y
+                    prefs.saveOverlayPosition(screenKey(), params.x, params.y)
                     true
                 }
                 else -> false
@@ -206,8 +207,7 @@ class SubtitleOverlay(
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    prefs.overlayW = params.width
-                    prefs.overlayH = params.height
+                    prefs.saveOverlaySize(screenKey(), params.width, params.height)
                     true
                 }
                 else -> false
@@ -220,13 +220,6 @@ class SubtitleOverlay(
         layoutForScreen()
         wm.addView(frame, params)
         shown = true
-    }
-
-    /** 横竖屏切换后，把大小和位置限制在新屏幕范围内。 */
-    fun relayout() {
-        if (!shown) return
-        layoutForScreen()
-        update()
     }
 
     fun hide() {
@@ -315,26 +308,30 @@ class SubtitleOverlay(
         val screenW = metrics.widthPixels
         val screenH = metrics.heightPixels
         val margin = (12 * dp).toInt()
+        // 这块屏幕（竖屏 / 横屏 / 折叠屏的外屏或内屏）上次保存的位置和大小
+        val (savedX, savedY, savedW, savedH) = prefs.overlayGeometry(screenKey())
 
-        val savedW = prefs.overlayW
         params.width = if (savedW > 0) {
             savedW.coerceIn(minWidth(), maxOf(minWidth(), screenW))
         } else {
             minOf(screenW - 2 * margin, (720 * dp).toInt())
         }
-        val savedH = prefs.overlayH
         params.height = if (savedH > 0) {
             savedH.coerceIn(minHeight(), maxOf(minHeight(), (screenH * 0.9).toInt()))
         } else {
             WindowManager.LayoutParams.WRAP_CONTENT
         }
-        val savedX = prefs.overlayX
         params.x = clampX(if (savedX >= 0) savedX else (screenW - params.width) / 2, params.width)
-        val savedY = prefs.overlayY
         params.y = clampY(
             if (savedY >= 0) savedY else (screenH * 0.62).toInt(),
             if (params.height > 0) params.height else (120 * dp).toInt()
         )
+    }
+
+    /** 当前屏幕的标识（宽x高，像素）：位置和大小按它分别保存。 */
+    private fun screenKey(): String {
+        val metrics = context.resources.displayMetrics
+        return "${metrics.widthPixels}x${metrics.heightPixels}"
     }
 
     private fun clampX(x: Int, width: Int): Int {

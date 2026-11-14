@@ -19,6 +19,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.text.InputType
 import android.view.View
+import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -113,6 +114,8 @@ class MainActivity : Activity() {
         permAudioValue = findViewById(R.id.permAudioValue)
         permNotifyValue = findViewById(R.id.permNotifyValue)
         logSwitch = findViewById(R.id.saveLogs)
+
+        limitContentWidth()
 
         langSpinner.adapter = adapter(Prefs.LANG_LABELS)
         sourceSpinner.adapter = adapter(Prefs.SOURCE_LANG_LABELS)
@@ -244,6 +247,20 @@ class MainActivity : Activity() {
         } else {
             @Suppress("DEPRECATION")
             super.onBackPressed()
+        }
+    }
+
+    /**
+     * 大屏（折叠屏展开、平板、横屏）上内容最宽 560dp 并居中，两边留白，
+     * 不让卡片和按钮被拉得很长。屏幕大小变化时界面会重建，这里会重新计算。
+     */
+    private fun limitContentWidth() {
+        val density = resources.displayMetrics.density
+        val screenDp = resources.configuration.screenWidthDp
+        val side = (maxOf(16f, (screenDp - MAX_CONTENT_DP) / 2f) * density).toInt()
+        for (page in pages) {
+            val content = (page as ViewGroup).getChildAt(0)
+            content.setPadding(side, content.paddingTop, side, content.paddingBottom)
         }
     }
 
@@ -587,6 +604,7 @@ class MainActivity : Activity() {
         private const val PAGE_APPEARANCE = 2
         private const val PAGE_HELP = 3
         private const val STATE_PAGE = "page"
+        private const val MAX_CONTENT_DP = 560
         private const val REQ_PERMISSIONS = 1
         private const val REQ_PROJECTION = 2
         private const val REQ_PERMISSION_ONLY = 3
