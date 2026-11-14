@@ -73,7 +73,7 @@ class CaptureService : Service(), Translator.Listener {
             this, prefs.saveLogs, prefs.activeKey,
             listOf(
                 when {
-                    split -> "服务：快速字幕 · 识别：${QwenSplitClient.ASR_MODEL} · 翻译：${QwenSplitClient.MT_DESCRIPTION}" +
+                    split -> "服务：通义千问 + 实时原文 · 翻译：${prefs.qwenModel} · 原文：${QwenAsrClient.ASR_MODEL}" +
                         " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
                     qwen -> "服务：通义千问 · 模型：${prefs.qwenModel} · 地域：${prefs.qwenRegionLabel}" +
                         " · 源语言：$sourceLabel（仅 Qwen3.5 生效）"
@@ -81,8 +81,7 @@ class CaptureService : Service(), Translator.Listener {
                 },
                 "目标语言：${prefs.langLabel} (${
                     when {
-                        split -> prefs.mtLangName
-                        qwen -> prefs.qwenLangCode
+                        qwen || split -> prefs.qwenLangCode
                         else -> prefs.langCode
                     }
                 })",
@@ -118,10 +117,9 @@ class CaptureService : Service(), Translator.Listener {
                 overlayScreen = currentScreen()
             }
             translator = when {
-                split -> QwenSplitClient(
-                    prefs.qwenKey, prefs.qwenRegionIndex, prefs.sourceLangCode,
-                    if (prefs.sourceLangIndex == 0) "" else sourceLabel,
-                    prefs.langLabel, prefs.mtLangName, this
+                split -> HybridClient(
+                    prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
+                    prefs.sourceLangCode, this
                 )
                 qwen -> QwenLiveClient(
                     prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,

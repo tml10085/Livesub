@@ -6,7 +6,7 @@
 
 - **Google Gemini**：Live Translate（`gemini-3.5-live-translate-preview`），70 多种语言。「视频语言」只作为原文识别的语言提示，翻译的源语言总是自动识别。
 - **阿里 通义千问 Qwen**：实时音视频翻译（`qwen3.8-livetranslate-flash-realtime` 或 `qwen3.5-livetranslate-flash-realtime`），60 种语言。地域可选中国大陆（北京）或国际（新加坡），Key 要和地域对应。只请求文字输出，不回传译文语音。「视频语言」只对 Qwen3.5 生效。
-- **阿里 快速字幕（识别 + 翻译）**：实时语音识别（`qwen3-asr-flash-realtime`）边说边显示原文；译文按段落滚动翻译——一段话说的过程中先给出大概、越说越通顺，停顿约 1.8 秒或说完一句较长的话后定稿。翻译用通用文字模型 `qwen3.8-flash`（不开深度思考），带上前三段的原文和译文作上下文；不可用时依次换 `qwen-flash`、专用翻译模型 `qwen-mt-flash`。可以指定「视频语言」。
+- **阿里 通义千问 + 实时原文**（推荐）：同时连两路。实时语音识别（`qwen3-asr-flash-realtime`）负责原文，说话的同时逐字出现；通义千问同传（上面选的模型）负责译文，一句说完很快给出准确的整句。原文这一路出问题时自动改用同传自己的原文，翻译不受影响。
 
 断线或换连接时，录到的声音会先存着（最多约 4–5 秒），连上后补发。网络慢时按网速逐块发送，连接里最多排约 2 秒的声音，宁可丢掉一点旧声音，也不让字幕越拖越晚；连续 10 秒追不上就换一条新连接。
 
@@ -50,8 +50,8 @@
 | `Translator.kt` | 翻译服务的共同接口 |
 | `GeminiLiveClient.kt` | Gemini 同传连接、断线重连、约 9 分钟自动换连接（带会话续接，保留上下文）、错误提示 |
 | `QwenLiveClient.kt` | 通义千问实时翻译连接、断线重连、错误提示 |
-| `QwenSplitClient.kt` | 快速字幕：实时语音识别连接 |
-| `ParagraphTranslator.kt` | 快速字幕的翻译：按段落滚动翻译、带上下文、模型自动降级 |
+| `QwenAsrClient.kt` | 实时原文：流式语音识别连接 |
+| `HybridClient.kt` | 混合模式：通义千问同传出译文 + 实时原文 |
 | `AudioBacklog.kt` | 断线期间暂存音频，按网速逐块发送并控制延迟 |
 | `AliAudio.kt` | 阿里两种连接共用的上传：Opus / PCM 自动选择、小发送缓冲、测量服务器落后多少 |
 | `OpusEncoder.kt` | 用手机自带的编码器把声音压成 Opus |

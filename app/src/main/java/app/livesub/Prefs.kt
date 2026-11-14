@@ -28,7 +28,7 @@ class Prefs(context: Context) {
         get() = sp.getInt("qwenModel", 0).coerceIn(QWEN_MODELS.indices)
         set(value) = sp.edit().putInt("qwenModel", value).apply()
 
-    /** 视频语言：0 = 自动识别。快速字幕和 Qwen3.5 按它识别；Gemini 只当作提示；Qwen3.8 不支持。 */
+    /** 视频语言：0 = 自动识别。实时原文和 Qwen3.5 按它识别；Gemini 只当作提示；Qwen3.8 不支持。 */
     var sourceLangIndex: Int
         get() = sp.getInt("sourceLang", 0).coerceIn(SOURCE_LANG_CODES.indices)
         set(value) = sp.edit().putInt("sourceLang", value).apply()
@@ -118,9 +118,6 @@ class Prefs(context: Context) {
     val sourceLangCode: String
         get() = SOURCE_LANG_CODES[sourceLangIndex]
 
-    /** 文字翻译模型（qwen-mt）用的目标语言英文名。 */
-    val mtLangName: String
-        get() = MT_LANG_NAMES[langIndex.coerceIn(MT_LANG_NAMES.indices)]
 
     val providerLabel: String
         get() = PROVIDER_LABELS[provider]
@@ -156,9 +153,9 @@ class Prefs(context: Context) {
     companion object {
         const val PROVIDER_GEMINI = 0
         const val PROVIDER_QWEN = 1
-        /** 阿里的语音识别 + 文字翻译，原文逐字出、译文按句出。和通义千问共用 Key 和地域。 */
+        /** 混合模式：通义千问同传出译文 + 流式识别实时出原文。和通义千问共用 Key、地域和模型。 */
         const val PROVIDER_QWEN_SPLIT = 2
-        val PROVIDER_LABELS = arrayOf("Google Gemini", "阿里 通义千问 Qwen", "阿里 快速字幕")
+        val PROVIDER_LABELS = arrayOf("Google Gemini", "阿里 通义千问 Qwen", "阿里 通义千问 + 实时原文")
 
         fun usesQwenKey(provider: Int) = provider == PROVIDER_QWEN || provider == PROVIDER_QWEN_SPLIT
 
@@ -187,7 +184,6 @@ class Prefs(context: Context) {
         val LANG_LABELS = arrayOf("简体中文", "繁體中文", "English", "Dansk")
         val LANG_CODES = arrayOf("zh-Hans", "zh-Hant", "en", "da")
         val QWEN_LANG_CODES = arrayOf("zh", "zh", "en", "da")
-        val MT_LANG_NAMES = arrayOf("Chinese", "Traditional Chinese", "English", "Danish")
 
         private val LEGACY_OVERLAY_KEYS = listOf("overlayX", "overlayY", "overlayW", "overlayH")
 

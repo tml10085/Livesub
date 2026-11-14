@@ -13,29 +13,20 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * 快速字幕：识别和翻译分开做，都用阿里云百炼（和通义千问同一个 Key）。
+ * 实时原文：只做流式语音识别，边说边把原文交给界面（混合模式里负责原文那一行，译文由通义千问同传负责）。
+ * 用阿里云百炼的 qwen3-asr-flash-realtime（WebSocket），和通义千问同一个 Key。
  *
- * 1. 实时语音识别 qwen3-asr-flash-realtime（WebSocket）：边说边返回原文。
- *    每条 …transcription.text 事件里，text 是这段话已确认的部分，stash 是还会变的部分，
- *    两者都是“到目前为止的全部”，不是新增片段；…transcription.completed 给出整段定稿。
- * 2. 翻译交给 ParagraphTranslator：按段落滚动翻译、带上下文（详见那个类）。
- *    优先用通用文字模型 qwen3.8-flash，不可用时依次换 qwen-flash、qwen-mt-flash。
+ * 每条 …transcription.text 事件里，text 是这段话已确认的部分，stash 是还会变的部分，
+ * 两者都是“到目前为止的全部”，不是新增片段；…transcription.completed 给出整段定稿。
  *
- * 文档：help.aliyun.com/zh/model-studio/qwen-real-time-speech-recognition、
- * help.aliyun.com/zh/model-studio/machine-translation
+ * 文档：help.aliyun.com/zh/model-studio/qwen-real-time-speech-recognition
  */
-class QwenSplitClient(
+class QwenAsrClient(
     private val apiKey: String,
     /** 0 = 北京，1 = 新加坡。 */
     private val regionIndex: Int,
     /** 识别用的源语言代码（ko、ja、en、zh…），空字符串 = 自动识别。 */
     private val sourceLang: String,
-    /** 源语言的中文名（写进翻译提示），空字符串 = 自动识别。 */
-    private val sourceLabel: String,
-    /** 目标语言名，例如“简体中文”。 */
-    private val targetLabel: String,
-    /** 专用翻译模型用的目标语言英文名，例如 Chinese。 */
-    private val targetLangName: String,
     private val listener: Translator.Listener,
 ) : Translator {
 
@@ -49,45 +40,8 @@ class QwenSplitClient(
         .writeTimeout(60, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
-    private val translateHttp = http.newBuilder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .callTimeout(10, TimeUnit.SECONDS)
-        .build()
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
 
-    /** 按段落滚动翻译、带上下文。 */
-    private val paragraphs = ParagraphTranslator(
-        DashScopeTranslateBackend(
-            translateHttp, apiKey, HTTP_HOSTS[regionIndex.coerceIn(HTTP_HOSTS.indices)],
-            sourceLabel, targetLabel, targetLangName, ::log,
-        ) { SystemClock.elapsedRealtime() },
-        object : ParagraphTranslator.Output {
-            override fun preview(text: String) = listener.onOutputPreview(text)
-
-            override fun commit(text: String) {
-                listener.onOutputPreview("")
-                if (text.isNotEmpty()) listener.onOutput(text)
-                listener.onTurnComplete()
-            }
-
-            override fun status(text: String) = listener.onStatus(text)
-
-            override fun fatal(code: Int, why: String) {
-                synchronized(this@QwenSplitClient) {
-                    if (stopped) return
-                    stopped = true
-                    generation++
-                }
-                ws?.closeThenCancel("fatal")
-                listener.onFatal(friendlyError(code, "翻译：$why"))
-            }
-        },
-        ::log,
-        { SystemClock.elapsedRealtime() },
-        { delay, block -> schedule(delay, block) },
-    )
     /** 正在因为改上传格式而重连，这次断开不算失败。 */
     @Volatile private var retryingFormat = false
     /** 因为上传太慢主动换连接，这次断开不算失败。 */
@@ -103,7 +57,7 @@ class QwenSplitClient(
 
     // ---- 识别：当前这段话（只在 WebSocket 读线程上访问）----
     private var curItem = ""
-    /** 当前这段话里已经切出去翻译的开头部分。 */
+    /** 当前这段话里已经作为一句交出去的开头部分。 */
     private var consumed = ""
 
     override fun start() {
@@ -249,8 +203,7 @@ class QwenSplitClient(
                 curItem = ""
                 consumed = ""
                 listener.onInputPreview("")
-                setPartial("")
-            }
+                    }
             "error" -> {
                 val err = msg.optJSONObject("error")
                 val text = listOf(err?.optString("code").orEmpty(), err?.optString("message").orEmpty())
@@ -298,7 +251,6 @@ class QwenSplitClient(
         val remaining = (if (full.startsWith(consumed)) full.substring(consumed.length) else full.drop(consumed.length))
             .trim()
         listener.onInputPreview(remaining)
-        setPartial(remaining)
     }
 
     private fun onCompleted(itemId: String, transcript: String) {
@@ -308,7 +260,6 @@ class QwenSplitClient(
         consumed = ""
         val rest = if (transcript.startsWith(done)) transcript.substring(done.length) else transcript.drop(done.length)
         listener.onInputPreview("")
-        setPartial("")
         if (rest.isNotBlank()) emitFinal(rest)
     }
 
@@ -322,18 +273,13 @@ class QwenSplitClient(
         return -1
     }
 
-    /** 一段说完的原文：显示出来，交给段落翻译。 */
+    /** 一段说完的原文：显示出来。 */
     private fun emitFinal(piece: String) {
         val text = piece.trim()
         if (text.isEmpty()) return
         log("原文：${LogStore.clip(text)}")
         listener.onInputPreview("")
         listener.onInput("$text ")
-        paragraphs.onSegment(text)
-    }
-
-    private fun setPartial(text: String) {
-        paragraphs.onPartial(text)
     }
 
     override fun sendAudio(pcm: ByteArray) {
@@ -431,16 +377,16 @@ class QwenSplitClient(
                 r.contains("api key") || r.contains("api-key") ->
                 "通义千问 API Key 无效，或与所选地域不符（北京和新加坡的 Key 不通用）。"
             code == 403 || r.contains("accessdenied") || r.contains("access denied") ->
-                "这个 Key 没有使用快速字幕所需模型（$ASR_MODEL 或翻译模型）的权限：$reason"
+                "这个 Key 没有使用实时原文所需模型 $ASR_MODEL 的权限：$reason"
             code == 404 || r.contains("model_not_found") || r.contains("modelnotfound") ||
                 r.contains("model not found") || r.contains("not exist") ->
-                "所选地域找不到快速字幕所需的模型（$ASR_MODEL 或翻译模型）：$reason"
-            else -> "快速字幕连接失败：$reason"
+                "所选地域找不到实时原文所需的模型 $ASR_MODEL：$reason"
+            else -> "实时原文连接失败：$reason"
         }
     }
 
     private fun log(message: String) {
-        LogStore.log("快速", message)
+        LogStore.log("原文", message)
     }
 
     private fun schedule(delayMs: Long, block: () -> Unit) {
@@ -459,25 +405,17 @@ class QwenSplitClient(
             it.closeThenCancel("stop")
         }
         ws = null
-        paragraphs.stop()
         audio.clear()
         audio.release()
         scheduler.shutdownNow()
-        translateHttp.dispatcher.cancelAll()
         http.dispatcher.executorService.shutdown()
     }
 
     companion object {
         const val ASR_MODEL = "qwen3-asr-flash-realtime"
-        /** 写进日志的翻译模型说明。 */
-        val MT_DESCRIPTION = DashScopeTranslateBackend.MODELS.joinToString(" → ")
         private val WS_HOSTS = arrayOf(
             "wss://dashscope.aliyuncs.com",
             "wss://dashscope-intl.aliyuncs.com",
-        )
-        private val HTTP_HOSTS = arrayOf(
-            "https://dashscope.aliyuncs.com",
-            "https://dashscope-intl.aliyuncs.com",
         )
         private const val SETUP_TIMEOUT_MS = 15_000L
         private const val MAX_FAILURES = 6

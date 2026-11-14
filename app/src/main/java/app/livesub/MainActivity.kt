@@ -294,7 +294,9 @@ class MainActivity : Activity() {
     /** 刷新首页上的摘要和三个入口右侧的状态。 */
     private fun refreshHome() {
         val service = when (provider) {
-            Prefs.PROVIDER_QWEN_SPLIT -> "阿里快速字幕"
+            Prefs.PROVIDER_QWEN_SPLIT -> "通义千问 " + Prefs.QWEN_MODEL_LABELS[
+                modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
+            ].substringBefore("（") + " + 实时原文"
             Prefs.PROVIDER_QWEN -> "通义千问 " + Prefs.QWEN_MODEL_LABELS[
                 modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
             ].substringBefore("（")

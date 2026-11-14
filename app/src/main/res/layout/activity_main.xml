@@ -128,7 +128,7 @@
 
                     <TextView
                         style="@style/Hint"
-                        android:text="同声传译，按分句出字，译文更连贯" />
+                        android:text="同声传译，译文最准，一句说完才出" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -137,11 +137,11 @@
 
                     <TextView
                         style="@style/ChoiceTitle"
-                        android:text="阿里 快速字幕" />
+                        android:text="阿里 通义千问 + 实时原文" />
 
                     <TextView
                         style="@style/Hint"
-                        android:text="原文边说边出，译文边出边改，延迟最低" />
+                        android:text="原文边说边出，译文又快又准（推荐）" />
                 </LinearLayout>
 
             </LinearLayout>
@@ -357,7 +357,7 @@
 
                 <TextView
                     style="@style/Hint"
-                    android:text="通义千问和快速字幕共用这一个 Key，以 sk- 开头。" />
+                    android:text="两种通义千问方式共用这一个 Key，以 sk- 开头。" />
 
                 <EditText
                     android:id="@+id/qwenKey"
@@ -434,7 +434,7 @@
                     style="@style/Hint"
                     android:layout_marginTop="4dp"
                     android:layout_marginBottom="4dp"
-                    android:text="只对「阿里 通义千问」生效，连不上时可以换另一个试试。快速字幕用固定的识别和翻译模型。" />
+                    android:text="两种通义千问方式都用这里选的模型翻译。Qwen3.8 译文最准；连不上时可以换另一个试试。" />
 
             </LinearLayout>
 
