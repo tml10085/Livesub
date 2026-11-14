@@ -142,7 +142,7 @@ class Prefs(context: Context) {
         const val PROVIDER_QWEN = 1
         /** 阿里的语音识别 + 文字翻译，原文逐字出、译文按句出。和通义千问共用 Key 和地域。 */
         const val PROVIDER_QWEN_SPLIT = 2
-        val PROVIDER_LABELS = arrayOf("Google Gemini", "阿里 通义千问 Qwen", "阿里 快速字幕（识别 + 翻译）")
+        val PROVIDER_LABELS = arrayOf("Google Gemini", "阿里 通义千问 Qwen", "阿里 快速字幕")
 
         fun usesQwenKey(provider: Int) = provider == PROVIDER_QWEN || provider == PROVIDER_QWEN_SPLIT
 
