@@ -141,7 +141,7 @@
 
                     <TextView
                         style="@style/Hint"
-                        android:text="原文边说边出，一句说完立刻翻译" />
+                        android:text="原文边说边出，译文边出边改，延迟最低" />
                 </LinearLayout>
 
             </LinearLayout>

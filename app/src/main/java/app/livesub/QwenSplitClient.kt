@@ -1,19 +1,14 @@
 package app.livesub
 
 import android.os.SystemClock
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -23,10 +18,8 @@ import java.util.concurrent.TimeUnit
  * 1. 实时语音识别 qwen3-asr-flash-realtime（WebSocket）：边说边返回原文。
  *    每条 …transcription.text 事件里，text 是这段话已确认的部分，stash 是还会变的部分，
  *    两者都是“到目前为止的全部”，不是新增片段；…transcription.completed 给出整段定稿。
- * 2. 文字翻译 qwen-mt-flash（HTTP）：
- *    - 一句话说完（定稿，或已确认部分里出现句末标点）→ 整句翻译，作为确定的译文；
- *    - 还在说的半句 → 每隔一小会儿翻译一次，作为临时译文显示，说完后被整句译文替换。
- *    同一时间只发一个翻译请求，整句优先，保证字幕按说话顺序出现。
+ * 2. 翻译交给 ParagraphTranslator：按段落滚动翻译、带上下文（详见那个类）。
+ *    优先用通用文字模型 qwen3.8-flash，不可用时依次换 qwen-flash、qwen-mt-flash。
  *
  * 文档：help.aliyun.com/zh/model-studio/qwen-real-time-speech-recognition、
  * help.aliyun.com/zh/model-studio/machine-translation
@@ -37,7 +30,11 @@ class QwenSplitClient(
     private val regionIndex: Int,
     /** 识别用的源语言代码（ko、ja、en、zh…），空字符串 = 自动识别。 */
     private val sourceLang: String,
-    /** 翻译的目标语言英文名，例如 Chinese。 */
+    /** 源语言的中文名（写进翻译提示），空字符串 = 自动识别。 */
+    private val sourceLabel: String,
+    /** 目标语言名，例如“简体中文”。 */
+    private val targetLabel: String,
+    /** 专用翻译模型用的目标语言英文名，例如 Chinese。 */
     private val targetLangName: String,
     private val listener: Translator.Listener,
 ) : Translator {
@@ -59,6 +56,38 @@ class QwenSplitClient(
         .callTimeout(10, TimeUnit.SECONDS)
         .build()
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
+
+    /** 按段落滚动翻译、带上下文。 */
+    private val paragraphs = ParagraphTranslator(
+        DashScopeTranslateBackend(
+            translateHttp, apiKey, HTTP_HOSTS[regionIndex.coerceIn(HTTP_HOSTS.indices)],
+            sourceLabel, targetLabel, targetLangName, ::log,
+        ) { SystemClock.elapsedRealtime() },
+        object : ParagraphTranslator.Output {
+            override fun preview(text: String) = listener.onOutputPreview(text)
+
+            override fun commit(text: String) {
+                listener.onOutputPreview("")
+                if (text.isNotEmpty()) listener.onOutput(text)
+                listener.onTurnComplete()
+            }
+
+            override fun status(text: String) = listener.onStatus(text)
+
+            override fun fatal(code: Int, why: String) {
+                synchronized(this@QwenSplitClient) {
+                    if (stopped) return
+                    stopped = true
+                    generation++
+                }
+                ws?.closeThenCancel("fatal")
+                listener.onFatal(friendlyError(code, "翻译：$why"))
+            }
+        },
+        ::log,
+        { SystemClock.elapsedRealtime() },
+        { delay, block -> schedule(delay, block) },
+    )
     /** 正在因为改上传格式而重连，这次断开不算失败。 */
     @Volatile private var retryingFormat = false
     /** 因为上传太慢主动换连接，这次断开不算失败。 */
@@ -76,21 +105,6 @@ class QwenSplitClient(
     private var curItem = ""
     /** 当前这段话里已经切出去翻译的开头部分。 */
     private var consumed = ""
-
-    // ---- 翻译队列（用 tl 加锁）----
-    private val tl = Any()
-    private val finals = ArrayDeque<String>()
-    private var partial = ""
-    private var lastPartialSent = ""
-    private var lastPartialAt = 0L
-    private var partialInterval = PARTIAL_INTERVAL_MS
-    private var inFlight = false
-    private var pumpScheduled = false
-    private var requestSeq = 0
-    /** 正在进行的翻译请求；一句说完时如果它只是半句翻译，就取消它，让整句马上翻译。 */
-    private var currentCall: Call? = null
-    private var currentIsFinal = false
-    private var canceledId = -1
 
     override fun start() {
         stopped = false
@@ -308,28 +322,18 @@ class QwenSplitClient(
         return -1
     }
 
-    /** 一句说完的原文：显示出来，并排队翻译。 */
+    /** 一段说完的原文：显示出来，交给段落翻译。 */
     private fun emitFinal(piece: String) {
         val text = piece.trim()
         if (text.isEmpty()) return
         log("原文：${LogStore.clip(text)}")
         listener.onInputPreview("")
         listener.onInput("$text ")
-        synchronized(tl) {
-            finals.addLast(text)
-            partial = ""
-            // 半句翻译还在路上：它的结果已经没用了，取消掉，不让整句等它
-            if (inFlight && !currentIsFinal) {
-                canceledId = requestSeq
-                currentCall?.cancel()
-            }
-        }
-        pump()
+        paragraphs.onSegment(text)
     }
 
     private fun setPartial(text: String) {
-        synchronized(tl) { partial = text }
-        if (text.isNotEmpty()) pump()
+        paragraphs.onPartial(text)
     }
 
     override fun sendAudio(pcm: ByteArray) {
@@ -393,158 +397,6 @@ class QwenSplitClient(
         schedule(delay) { connect() }
     }
 
-    // ================= 翻译 =================
-
-    /** 有空就发下一个翻译请求：整句优先，其次是变化了的半句。 */
-    private fun pump() {
-        var text = ""
-        var isFinal = false
-        var id = 0
-        synchronized(tl) {
-            if (stopped || inFlight) return
-            val now = SystemClock.elapsedRealtime()
-            if (finals.isNotEmpty()) {
-                // 积压多了就合并成一次，尽快追上
-                text = if (finals.size >= 3) {
-                    finals.joinToString(" ").also { finals.clear() }
-                } else {
-                    finals.removeFirst()
-                }
-                isFinal = true
-            } else if (partial.length >= MIN_PARTIAL_CHARS && partial != lastPartialSent) {
-                val wait = lastPartialAt + partialInterval - now
-                if (wait > 0) {
-                    if (!pumpScheduled) {
-                        pumpScheduled = true
-                        schedule(wait) {
-                            synchronized(tl) { pumpScheduled = false }
-                            pump()
-                        }
-                    }
-                    return
-                }
-                text = partial.takeLast(MAX_PARTIAL_CHARS)
-                lastPartialSent = partial
-                lastPartialAt = now
-            } else {
-                return
-            }
-            inFlight = true
-            id = ++requestSeq
-        }
-        translate(id, text, isFinal, if (isFinal) FINAL_RETRIES else 0)
-    }
-
-    private fun translate(id: Int, text: String, isFinal: Boolean, retriesLeft: Int) {
-        val body = JSONObject()
-            .put("model", MT_MODEL)
-            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", text)))
-            .put(
-                "translation_options",
-                JSONObject().put("source_lang", "auto").put("target_lang", targetLangName)
-            )
-            .toString()
-        val request = Request.Builder()
-            .url(HTTP_HOSTS[regionIndex.coerceIn(HTTP_HOSTS.indices)] + "/compatible-mode/v1/chat/completions")
-            .header("Authorization", "Bearer $apiKey")
-            .post(body.toRequestBody(JSON_TYPE))
-            .build()
-        val started = SystemClock.elapsedRealtime()
-        val call = translateHttp.newCall(request)
-        synchronized(tl) {
-            currentCall = call
-            currentIsFinal = isFinal
-        }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                onTranslateError(id, text, isFinal, retriesLeft, -1, e.message ?: e.javaClass.simpleName, started)
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                val raw = try {
-                    response.use { it.body?.string().orEmpty() }
-                } catch (e: Exception) {
-                    ""
-                }
-                if (!response.isSuccessful) {
-                    val why = extractMessage(raw) ?: "HTTP ${response.code}"
-                    onTranslateError(id, text, isFinal, retriesLeft, response.code, why, started)
-                    return
-                }
-                val result = try {
-                    JSONObject(raw).getJSONArray("choices").getJSONObject(0)
-                        .getJSONObject("message").optString("content").trim()
-                } catch (e: Exception) {
-                    ""
-                }
-                onTranslated(id, text, isFinal, result, SystemClock.elapsedRealtime() - started)
-            }
-        })
-    }
-
-    private fun onTranslated(id: Int, source: String, isFinal: Boolean, result: String, tookMs: Long) {
-        if (stopped) return
-        var showPartial = false
-        synchronized(tl) {
-            inFlight = false
-            if (partialInterval > PARTIAL_INTERVAL_MS) partialInterval -= 100
-            // 半句译文回来时这句已经说完（整句在排队）或已经没有半句了：过期，不显示
-            showPartial = !isFinal && finals.isEmpty() && partial.isNotEmpty()
-        }
-        if (isFinal) {
-            log("译文 #$id（整句，${tookMs} 毫秒）：${LogStore.clip(result)}")
-            listener.onOutputPreview("")
-            if (result.isNotEmpty()) listener.onOutput(result)
-            listener.onTurnComplete()
-        } else {
-            log("译文 #$id（半句，${tookMs} 毫秒${if (showPartial) "" else "，已过期"}）：${LogStore.clip(result)}")
-            if (showPartial && result.isNotEmpty()) listener.onOutputPreview(result)
-        }
-        pump()
-    }
-
-    private fun onTranslateError(
-        id: Int, text: String, isFinal: Boolean, retriesLeft: Int, code: Int, why: String, started: Long,
-    ) {
-        if (stopped) return
-        if (!isFinal && synchronized(tl) { id == canceledId }) {
-            // 是我们自己取消的半句翻译
-            synchronized(tl) { inFlight = false }
-            pump()
-            return
-        }
-        log(
-            "翻译 #$id 失败（${if (isFinal) "整句" else "半句"}，HTTP $code，" +
-                "${SystemClock.elapsedRealtime() - started} 毫秒）：$why"
-        )
-        if (code == 400 || code == 401 || code == 403 || code == 404 || isFatal(code, why)) {
-            synchronized(this) {
-                if (stopped) return
-                stopped = true
-                generation++
-            }
-            ws?.closeThenCancel("fatal")
-            listener.onFatal(friendlyError(code, "翻译模型 $MT_MODEL：$why"))
-            return
-        }
-        if (code == 429) {
-            // 被限速：半句翻译少发一些
-            synchronized(tl) { partialInterval = minOf(5000L, partialInterval * 2) }
-        }
-        if (isFinal && retriesLeft > 0) {
-            schedule(if (code == 429) 1000L else 200L) { translate(id, text, true, retriesLeft - 1) }
-            return
-        }
-        synchronized(tl) { inFlight = false }
-        if (isFinal) {
-            // 这句翻译不出来：跳过，原文还在字幕上
-            listener.onOutputPreview("")
-            listener.onTurnComplete()
-            listener.onStatus("有一句翻译失败（$why）")
-        }
-        pump()
-    }
-
     // ================= 错误说明 =================
 
     private fun extractMessage(body: String): String? = try {
@@ -579,10 +431,10 @@ class QwenSplitClient(
                 r.contains("api key") || r.contains("api-key") ->
                 "通义千问 API Key 无效，或与所选地域不符（北京和新加坡的 Key 不通用）。"
             code == 403 || r.contains("accessdenied") || r.contains("access denied") ->
-                "这个 Key 没有使用快速字幕所需模型（$ASR_MODEL、$MT_MODEL）的权限：$reason"
+                "这个 Key 没有使用快速字幕所需模型（$ASR_MODEL 或翻译模型）的权限：$reason"
             code == 404 || r.contains("model_not_found") || r.contains("modelnotfound") ||
                 r.contains("model not found") || r.contains("not exist") ->
-                "所选地域找不到快速字幕所需的模型（$ASR_MODEL、$MT_MODEL）：$reason"
+                "所选地域找不到快速字幕所需的模型（$ASR_MODEL 或翻译模型）：$reason"
             else -> "快速字幕连接失败：$reason"
         }
     }
@@ -607,6 +459,7 @@ class QwenSplitClient(
             it.closeThenCancel("stop")
         }
         ws = null
+        paragraphs.stop()
         audio.clear()
         audio.release()
         scheduler.shutdownNow()
@@ -616,7 +469,8 @@ class QwenSplitClient(
 
     companion object {
         const val ASR_MODEL = "qwen3-asr-flash-realtime"
-        const val MT_MODEL = "qwen-mt-flash"
+        /** 写进日志的翻译模型说明。 */
+        val MT_DESCRIPTION = DashScopeTranslateBackend.MODELS.joinToString(" → ")
         private val WS_HOSTS = arrayOf(
             "wss://dashscope.aliyuncs.com",
             "wss://dashscope-intl.aliyuncs.com",
@@ -625,18 +479,12 @@ class QwenSplitClient(
             "https://dashscope.aliyuncs.com",
             "https://dashscope-intl.aliyuncs.com",
         )
-        private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val SETUP_TIMEOUT_MS = 15_000L
         private const val MAX_FAILURES = 6
         /** 停顿多久算一段话说完（文档建议 400）。 */
         private const val SILENCE_MS = 400
-        /** 半句至少这么长才翻译；太长时只翻译最后一段。 */
-        private const val MIN_PARTIAL_CHARS = 4
-        private const val MAX_PARTIAL_CHARS = 160
-        private const val PARTIAL_INTERVAL_MS = 800L
         /** 从已确认文字里提前切出一句，至少要这么长。 */
         private const val MIN_CUT_CHARS = 6
-        private const val FINAL_RETRIES = 2
         private val HARD_ENDS = setOf('。', '！', '？', '!', '?')
 
         private val QUIET_TYPES = setOf(

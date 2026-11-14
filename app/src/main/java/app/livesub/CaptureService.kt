@@ -73,7 +73,7 @@ class CaptureService : Service(), Translator.Listener {
             this, prefs.saveLogs, prefs.activeKey,
             listOf(
                 when {
-                    split -> "服务：快速字幕 · 识别：${QwenSplitClient.ASR_MODEL} · 翻译：${QwenSplitClient.MT_MODEL}" +
+                    split -> "服务：快速字幕 · 识别：${QwenSplitClient.ASR_MODEL} · 翻译：${QwenSplitClient.MT_DESCRIPTION}" +
                         " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
                     qwen -> "服务：通义千问 · 模型：${prefs.qwenModel} · 地域：${prefs.qwenRegionLabel}" +
                         " · 源语言：$sourceLabel（仅 Qwen3.5 生效）"
@@ -119,7 +119,9 @@ class CaptureService : Service(), Translator.Listener {
             }
             translator = when {
                 split -> QwenSplitClient(
-                    prefs.qwenKey, prefs.qwenRegionIndex, prefs.sourceLangCode, prefs.mtLangName, this
+                    prefs.qwenKey, prefs.qwenRegionIndex, prefs.sourceLangCode,
+                    if (prefs.sourceLangIndex == 0) "" else sourceLabel,
+                    prefs.langLabel, prefs.mtLangName, this
                 )
                 qwen -> QwenLiveClient(
                     prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
