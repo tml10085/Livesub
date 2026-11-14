@@ -197,6 +197,11 @@ class QwenLiveClient(
             val transcription = JSONObject().put("model", "qwen3-asr-flash-realtime")
             if (sourceLang.isNotEmpty()) transcription.put("language", sourceLang)
             session.put("input_audio_transcription", transcription)
+            // 停顿 0.4 秒就算一句说完（默认 1 秒），译文出得更快
+            session.put(
+                "turn_detection",
+                JSONObject().put("type", "server_vad").put("threshold", 0.2).put("silence_duration_ms", 400)
+            )
         }
         return JSONObject()
             .put("type", "session.update")

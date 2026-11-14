@@ -57,6 +57,16 @@ class GeminiLiveClient(
     /** 是否带上语言提示。服务器不接受时去掉再试，不影响翻译。 */
     @Volatile private var useLangHint = sourceLang.isNotEmpty()
 
+    /**
+     * 会话续接：服务器每隔一会儿发来一个句柄，换连接（约 9 分钟一次）或断线重连时带上它，
+     * 新连接就接着原来的会话，保留前面的上下文（人名、话题），不用从零开始理解。
+     */
+    @Volatile private var resumeHandle: String? = null
+    /** 当前这条连接是带着哪个句柄续接的；null 表示新会话。 */
+    @Volatile private var resumingWith: String? = null
+    /** 服务器不接受续接相关的设置时关掉。 */
+    @Volatile private var useResumption = true
+
     override fun start() {
         stopped = false
         connect()
@@ -68,7 +78,11 @@ class GeminiLiveClient(
         ready = false
         connectedAt = 0L
         val myGen = ++generation
-        log("连接 #$myGen 开始（模型 $MODEL，设置写法 $setupLayout）")
+        resumingWith = if (useResumption) resumeHandle else null
+        log(
+            "连接 #$myGen 开始（模型 $MODEL，设置写法 $setupLayout" +
+                (if (resumingWith != null) "，续接之前的会话" else "") + "）"
+        )
         val request = Request.Builder().url(WS_URL + apiKey).build()
         ws = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -127,6 +141,13 @@ class GeminiLiveClient(
                 "languageCodes", JSONArray().put(if (sourceLang == "zh") "zh-Hans" else sourceLang)
             )
         }
+        if (useResumption) {
+            val resumption = JSONObject()
+            resumingWith?.let { resumption.put("handle", it) }
+            setup.put("sessionResumption", resumption)
+            // 滑动窗口压缩上下文：会话可以一直延续，不会因为上下文太长被服务器结束
+            setup.put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
+        }
         if (setupLayout == 0) {
             setup.put("inputAudioTranscription", inputTranscription)
             setup.put("outputAudioTranscription", JSONObject())
@@ -173,7 +194,12 @@ class GeminiLiveClient(
             }
         }
         if (!isCurrent) return
+        msg.optJSONObject("sessionResumptionUpdate")?.let { update ->
+            val handle = update.optString("newHandle")
+            if (update.optBoolean("resumable") && handle.isNotEmpty()) resumeHandle = handle
+        }
         if (msg.has("setupComplete")) {
+            if (resumingWith != null) log("#$gen 已接上之前的会话（保留上下文）")
             // 失败次数不在这里清零：连接活过 30 秒才清零（见 onDisconnected），
             // 否则“初始化成功后马上被断开”会每半秒重连一次、永不停止
             connectedAt = SystemClock.elapsedRealtime()
@@ -238,10 +264,29 @@ class GeminiLiveClient(
         ready = false
         val why = reason.ifBlank { "code $code" }
 
+        // 带着续接句柄的连接没初始化成功（句柄过期或被拒）：扔掉句柄，马上按新会话重连，不算失败
+        val failedHandle = resumingWith
+        if (!wasReady && failedHandle != null) {
+            if (resumeHandle == failedHandle) resumeHandle = null
+            resumingWith = null
+            log("续接之前的会话失败（$why），改为开始新会话")
+            schedule(300) { connect() }
+            return
+        }
+
         // 带了语言提示被拒绝：先去掉提示再试，翻译本身不依赖它
         if (!wasReady && useLangHint && looksLikeBadSetup(why)) {
             useLangHint = false
             log("设置被拒绝（$why），去掉语言提示重试")
+            listener.onStatus("换一种设置格式重试…")
+            schedule(300) { connect() }
+            return
+        }
+
+        // 会话续接的设置被拒绝：去掉再试
+        if (!wasReady && useResumption && looksLikeBadSetup(why)) {
+            useResumption = false
+            log("设置被拒绝（$why），去掉会话续接设置重试")
             listener.onStatus("换一种设置格式重试…")
             schedule(300) { connect() }
             return

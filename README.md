@@ -48,7 +48,7 @@
 | `MainActivity.kt` | 设置界面、申请权限、发起录屏授权 |
 | `CaptureService.kt` | 前台服务：捕获系统声音，降采样到 16 kHz，送给所选翻译服务 |
 | `Translator.kt` | 翻译服务的共同接口 |
-| `GeminiLiveClient.kt` | Gemini 同传连接、断线重连、约 9 分钟自动换连接、错误提示 |
+| `GeminiLiveClient.kt` | Gemini 同传连接、断线重连、约 9 分钟自动换连接（带会话续接，保留上下文）、错误提示 |
 | `QwenLiveClient.kt` | 通义千问实时翻译连接、断线重连、错误提示 |
 | `QwenSplitClient.kt` | 快速字幕：实时语音识别连接 + 按句/半句调用文字翻译 |
 | `AudioBacklog.kt` | 断线期间暂存音频，按网速逐块发送并控制延迟 |
