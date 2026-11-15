@@ -59,7 +59,7 @@
 | `LiveTranslator.kt` | 临时译文：对「正在说」的半句话反复做文字翻译 |
 | `LocalAsrClient.kt` | 本地原文：在手机上用 Nemotron 流式识别 |
 | `SenseVoiceAsrClient.kt` | 本地原文：SenseVoice + 语音检测做伪流式识别 |
-| `KoreanText.kt` | 修正 SenseVoice 韩语输出里多出来的空格；去掉混进来的日文假名 |
+| `KoreanText.kt` | 修正 SenseVoice 韩语输出里多出来的空格；去掉混进来的日文假名和汉字；过滤唱歌、背景声被误认出来的零碎文字 |
 | `AutoGain.kt` | 本地识别前把过小的声音放大 |
 | `WavRecorder.kt` | 测试录音：把前 5 分钟的声音存成 WAV |
 | `LocalAsrModel.kt` | 本地识别模型（SenseVoice、Nemotron）的文件清单和下载（断点续传） |

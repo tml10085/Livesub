@@ -198,7 +198,7 @@ class SenseVoiceAsrClient(
                     }
                     sinceDecode >= interval -> {
                         val t0 = SystemClock.elapsedRealtime()
-                        val text = recognize(recognizer, chunks.size).first
+                        val text = clean(recognize(recognizer, chunks.size).first, chunks.size / 10.0)
                         val took = SystemClock.elapsedRealtime() - t0
                         sinceDecode = 0
                         // 手机算得慢时自动放慢：两次识别之间至少隔识别耗时的 3 倍
@@ -229,8 +229,9 @@ class SenseVoiceAsrClient(
 
     /** 把前 count 块定稿成一段原文，并从当前段里去掉。 */
     private fun finish(recognizer: OfflineRecognizer, count: Int, why: String) {
-        val (text, event) = recognize(recognizer, count)
+        val (raw, event) = recognize(recognizer, count)
         val seconds = count / 10.0
+        val text = clean(raw, seconds)
         repeat(count) {
             chunks.removeAt(0)
             levels.removeAt(0)
@@ -241,14 +242,18 @@ class SenseVoiceAsrClient(
             listener.onInputPreview("")
             listener.onInput("$text ")
         } else {
-            if (note.isNotEmpty()) log("没有识别出文字（$why，${seconds} 秒$note）")
+            if (raw.isNotBlank()) {
+                log("过滤掉（$why，${seconds} 秒$note，像是唱歌或背景声）：$raw")
+            } else if (note.isNotEmpty()) {
+                log("没有识别出文字（$why，${seconds} 秒$note）")
+            }
             // 临时原文显示过、定稿却是空的（比如只是背景歌声）：收起
             if (lastPreview.isNotEmpty()) listener.onInput("")
         }
         lastPreview = ""
     }
 
-    /** 识别前 count 块，返回（整理过的文字, 声音类型）。 */
+    /** 识别前 count 块，返回（原始文字, 声音类型）。 */
     private fun recognize(recognizer: OfflineRecognizer, count: Int): Pair<String, String> {
         var total = 0
         for (k in 0 until count) total += chunks[k].size
@@ -264,20 +269,21 @@ class SenseVoiceAsrClient(
             stream.acceptWaveform(audio, SAMPLE_RATE)
             recognizer.decode(stream)
             val result = recognizer.getResult(stream)
-            return clean(result.text) to result.event.trim('<', '|', '>', ' ')
+            return result.text.trim() to result.event.trim('<', '|', '>', ' ')
         } finally {
             stream.release()
             statDecodeMs += SystemClock.elapsedRealtime() - t0
         }
     }
 
-    private fun clean(raw: String): String {
+    /** 整理识别结果；像是唱歌、背景声被误认出来的零碎文字返回空字符串。seconds 是这段声音的长度。 */
+    private fun clean(raw: String, seconds: Double): String {
         var text = raw.trim()
         if (sourceLang == "ko") {
-            // 视频是韩语：背景里的日语歌词、人声被识别出来的假名去掉，再修正多出来的空格
-            text = KoreanText.fixSpacing(KoreanText.dropKana(text))
+            // 视频是韩语：背景里的日语歌词、人声被认成的假名和汉字去掉，再修正多出来的空格
+            text = KoreanText.fixSpacing(KoreanText.dropHan(KoreanText.dropKana(text)))
         }
-        return text
+        return if (KoreanText.looksLikeNoise(text, seconds)) "" else text
     }
 
     private fun trimTo(keep: Int) {

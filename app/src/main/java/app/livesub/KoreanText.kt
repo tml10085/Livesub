@@ -61,6 +61,21 @@ object KoreanText {
         return out.joinToString(" ")
     }
 
+    /** 去掉汉字和中日文标点（韩语直播的识别结果里出现这些，基本是把背景声误认成了中日文）。 */
+    fun dropHan(text: String): String =
+        text.replace(Regex("[\\u4E00-\\u9FFF\\u3000-\\u303F]+"), "").replace(Regex(" {2,}"), " ").trim()
+
+    /**
+     * 像不像唱歌、背景声被误认出来的零碎文字：一段声音很长，认出来的字却很少。
+     * 正常说话每秒有 4–7 个字；“려.”“글글.”这类每秒不到 1 个字。短的一段（2.5 秒以内）不判断，
+     * 免得误伤“응.”“안녕.”这类短回应。完全没有字（只有标点）的一律算。
+     */
+    fun looksLikeNoise(text: String, seconds: Double): Boolean {
+        val letters = text.count { it.isLetterOrDigit() }
+        if (letters == 0) return true
+        return seconds >= 2.5 && letters / seconds < 0.8
+    }
+
     /** 去掉日文假名（视频语言是韩语时，背景里的日语歌词、人声会被识别出来混进原文）。 */
     fun dropKana(text: String): String =
         text.replace(Regex("[\\u4E00-\\u9FFF]*[\\u3040-\\u30FF\\u31F0-\\u31FF\\uFF66-\\uFF9F]+[\\u3000-\\u303F\\u4E00-\\u9FFF、。！？]*"), "")

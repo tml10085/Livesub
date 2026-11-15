@@ -23,6 +23,8 @@ class LiveTranslator(
     private val minGapMs: Long = MIN_GAP_MS,
     private val log: (String) -> Unit = { LogStore.log("临时", it) },
     private val onResult: (String) -> Unit,
+    /** 遇到“请求太频繁”（429）时暂停多久。 */
+    private val rateLimitPauseMs: Long = RATE_LIMIT_PAUSE_MS,
     private val translate: (String) -> String,
 ) {
     private val lock = Object()
@@ -109,7 +111,12 @@ class LiveTranslator(
                 if (stopped) return
                 seg == segment
             }
-            if (error != null) {
+            var extraWait = 0L
+            if (error != null && isRateLimit(error)) {
+                // 请求太频繁（429）：歇一会儿再继续，不算失败，也不停用
+                log("请求太频繁，暂停 ${rateLimitPauseMs / 1000.0} 秒")
+                extraWait = rateLimitPauseMs
+            } else if (error != null) {
                 if (!onError(error)) return
             } else {
                 failures = 0
@@ -117,7 +124,7 @@ class LiveTranslator(
                 if (current && result.isNotEmpty()) onResult(result)
             }
             // 两次请求之间至少隔一会儿，免得每多一个字就翻一次
-            val wait = minGapMs - (SystemClock.elapsedRealtime() - started)
+            val wait = minGapMs + extraWait - (SystemClock.elapsedRealtime() - started)
             if (wait > 0) {
                 try {
                     Thread.sleep(wait)
@@ -144,12 +151,16 @@ class LiveTranslator(
         return true
     }
 
+    private fun isRateLimit(e: Exception) = (e.message ?: "").startsWith("HTTP 429")
+
     /** 重试也没用的错误：Key 无效、没有权限、模型不存在等。 */
     class PermanentError(message: String) : Exception(message)
 
     companion object {
         const val MODEL = "qwen-mt-flash"
-        private const val MIN_GAP_MS = 500L
+        /** 两次请求至少隔 0.8 秒：阿里对这个接口有每分钟请求数上限，0.5 秒时撞上过（HTTP 429）。 */
+        private const val MIN_GAP_MS = 800L
+        private const val RATE_LIMIT_PAUSE_MS = 3000L
         /** 太短的片段（一两个字）翻出来没有意义，等多说一点再翻。 */
         private const val MIN_CHARS = 3
         private const val MAX_FAILURES = 5
