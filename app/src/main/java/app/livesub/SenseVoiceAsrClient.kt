@@ -3,6 +3,7 @@ package app.livesub
 import android.content.Context
 import android.os.SystemClock
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineQwen3AsrModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
@@ -13,9 +14,9 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /**
- * 本地原文：在手机上用 SenseVoice 识别，不联网。
+ * 本地原文：在手机上用 SenseVoice 或 Qwen3-ASR 识别，不联网。
  *
- * SenseVoice 只能识别一整段声音，不能边听边出字，所以做成“伪流式”：
+ * 这两个模型只能识别一整段声音，不能边听边出字，所以做成“伪流式”：
  * - 语音检测（Silero VAD）判断什么时候开始说话、什么时候说完；
  * - 说话过程中每隔约 0.5 秒把这一段到目前为止的声音整个识别一次，作为临时原文；
  * - 停顿后把这一段最后识别一次定稿。
@@ -25,6 +26,8 @@ import java.util.concurrent.TimeUnit
  */
 class SenseVoiceAsrClient(
     context: Context,
+    /** SENSEVOICE 或 QWEN3：两个都是整段识别的模型，伪流式的做法一样。 */
+    private val model: LocalAsrModel,
     private val sourceLang: String,
     private val listener: Translator.Listener,
 ) : Translator {
@@ -60,7 +63,7 @@ class SenseVoiceAsrClient(
     }
 
     private fun run() {
-        if (!MODEL.isReady(app)) {
+        if (!model.isReady(app)) {
             fail("本地识别模型还没下载完")
             return
         }
@@ -70,20 +73,7 @@ class SenseVoiceAsrClient(
         val recognizer: OfflineRecognizer
         val vad: Vad
         try {
-            recognizer = OfflineRecognizer(
-                config = OfflineRecognizerConfig(
-                    modelConfig = OfflineModelConfig(
-                        senseVoice = OfflineSenseVoiceModelConfig(
-                            model = MODEL.file(app, "model.int8.onnx").absolutePath,
-                            language = language,
-                            useInverseTextNormalization = true,
-                        ),
-                        tokens = MODEL.file(app, "tokens.txt").absolutePath,
-                        numThreads = NUM_THREADS,
-                        provider = "cpu",
-                    ),
-                ),
-            )
+            recognizer = OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = modelConfig(language)))
             vad = Vad(
                 assetManager = app.assets,
                 config = VadModelConfig(
@@ -105,7 +95,7 @@ class SenseVoiceAsrClient(
             return
         }
         log(
-            "本地识别：${MODEL.name}（伪流式），语言 $language，" +
+            "本地识别：${model.name}（伪流式），语言 ${if (slow) "自动" else language}，" +
                 "加载用了 ${(SystemClock.elapsedRealtime() - loadStart) / 100 / 10.0} 秒"
         )
         queue.clear()
@@ -144,7 +134,7 @@ class SenseVoiceAsrClient(
             } catch (e: InterruptedException) {
                 break
             } ?: continue
-            while (queue.size > MAX_QUEUE) {
+            while (queue.size > maxQueue) {
                 queue.poll()?.let { statDroppedMs += it.size / 2 * 1000L / SAMPLE_RATE }
             }
 
@@ -280,11 +270,42 @@ class SenseVoiceAsrClient(
     private fun clean(raw: String, seconds: Double): String {
         var text = raw.trim()
         if (sourceLang == "ko") {
-            // 视频是韩语：背景里的日语歌词、人声被认成的假名和汉字去掉，再修正多出来的空格
-            text = KoreanText.fixSpacing(KoreanText.dropHan(KoreanText.dropKana(text)))
+            // 视频是韩语：背景里的日语歌词、人声被认成的假名和汉字去掉
+            text = KoreanText.dropHan(KoreanText.dropKana(text))
+            // SenseVoice 的韩语输出常多出空格，修正一下；Qwen3-ASR 的空格本来就是对的
+            if (!slow) text = KoreanText.fixSpacing(text)
         }
         return if (KoreanText.looksLikeNoise(text, seconds)) "" else text
     }
+
+    /** Qwen3-ASR 比 SenseVoice 慢十倍以上：多用几个线程，识别期间允许多积压一些声音。 */
+    private val slow = model === LocalAsrModel.QWEN3
+    private val maxQueue = if (slow) 100 else 30
+
+    private fun modelConfig(language: String): OfflineModelConfig =
+        if (slow) {
+            OfflineModelConfig(
+                qwen3Asr = OfflineQwen3AsrModelConfig(
+                    convFrontend = model.file(app, "conv_frontend.onnx").absolutePath,
+                    encoder = model.file(app, "encoder.int8.onnx").absolutePath,
+                    decoder = model.file(app, "decoder.int8.onnx").absolutePath,
+                    tokenizer = model.file(app, "tokenizer").absolutePath,
+                ),
+                numThreads = 4,
+                provider = "cpu",
+            )
+        } else {
+            OfflineModelConfig(
+                senseVoice = OfflineSenseVoiceModelConfig(
+                    model = model.file(app, "model.int8.onnx").absolutePath,
+                    language = language,
+                    useInverseTextNormalization = true,
+                ),
+                tokens = model.file(app, "tokens.txt").absolutePath,
+                numThreads = 2,
+                provider = "cpu",
+            )
+        }
 
     private fun trimTo(keep: Int) {
         while (chunks.size > keep) {
@@ -300,9 +321,7 @@ class SenseVoiceAsrClient(
     }
 
     companion object {
-        private val MODEL = LocalAsrModel.SENSEVOICE
         private const val SAMPLE_RATE = 16000
-        private const val NUM_THREADS = 2
         private const val VAD_WINDOW = 512
         /** 每块 100 ms。 */
         private const val PRE_ROLL_CHUNKS = 4
@@ -310,7 +329,6 @@ class SenseVoiceAsrClient(
         private const val CUT_SEARCH_CHUNKS = 30
         /** 临时原文最快每 0.5 秒更新一次。 */
         private const val PREVIEW_MIN_SAMPLES = SAMPLE_RATE / 2
-        private const val MAX_QUEUE = 30
         private const val STAT_INTERVAL_MS = 10_000L
     }
 }

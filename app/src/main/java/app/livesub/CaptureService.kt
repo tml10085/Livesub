@@ -141,10 +141,11 @@ class CaptureService : Service(), Translator.Listener {
                     prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
                     prefs.sourceLangCode, this, prefs.mtLangName
                 ) { l ->
-                    if (prefs.localModel === LocalAsrModel.SENSEVOICE) {
-                        SenseVoiceAsrClient(this, prefs.sourceLangCode, l)
-                    } else {
+                    val model = prefs.localModel
+                    if (model === LocalAsrModel.NEMOTRON) {
                         LocalAsrClient(this, prefs.sourceLangCode, l)
+                    } else {
+                        SenseVoiceAsrClient(this, model, prefs.sourceLangCode, l)
                     }
                 }
                 split -> HybridClient(

@@ -16,6 +16,8 @@ import java.util.concurrent.TimeUnit
  * - SenseVoice Small（阿里开源，中日韩英粤，约 230 MB）：整段识别的模型，配合语音检测做“伪流式”。
  *   实测韩语比 Nemotron 准得多、抗噪声，也快得多。
  * - Nemotron 3.5 ASR Streaming 0.6B（NVIDIA，26 种语言，约 650 MB）：真正的流式模型。
+ * - Qwen3-ASR 0.6B（阿里开源，30 种语言，约 940 MB）：整段识别，同样做伪流式。放歌时不容易乱认，
+ *   说话时和 SenseVoice 差不多准，但慢十倍以上，手机上临时原文刷新会明显变慢。
  */
 class LocalAsrModel(
     /** 设置里存的名字，不能改。 */
@@ -91,8 +93,42 @@ class LocalAsrModel(
             ),
         )
 
-        /** 设置页里的顺序。 */
-        val ALL = listOf(SENSEVOICE, NEMOTRON)
+        val QWEN3 = LocalAsrModel(
+            id = "qwen3-asr-0.6b",
+            name = "Qwen3-ASR 0.6B",
+            label = "Qwen3-ASR 0.6B（慢）",
+            dirName = "qwen3-asr-0.6B-int8-2026-03-25",
+            downloadUrl = "https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/resolve/main/",
+            files = listOf(
+                ModelFile(
+                    "decoder.int8.onnx", 755_914_231L,
+                    "4f6885be5959ae26af3089d38ee7972c5fafbeeb1cf8d5e76eab6d8b61ca5771",
+                ),
+                ModelFile(
+                    "encoder.int8.onnx", 182_491_662L,
+                    "60748d3e6744a57c9c91e1b17424a6c2990567e8adceb0783940c03ed98fa9d9",
+                ),
+                ModelFile(
+                    "conv_frontend.onnx", 44_148_281L,
+                    "d22dc4423e0940e49884e903d2ea2f7e5567c14fc1aed97e4e26d6b8f208ef9e",
+                ),
+                ModelFile(
+                    "tokenizer/vocab.json", 2_776_833L,
+                    "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+                ),
+                ModelFile(
+                    "tokenizer/merges.txt", 1_671_853L,
+                    "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+                ),
+                ModelFile(
+                    "tokenizer/tokenizer_config.json", 12_487L,
+                    "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c",
+                ),
+            ),
+        )
+
+        /** 设置页里的顺序。只能往后加：设置里存的是下标。 */
+        val ALL = listOf(SENSEVOICE, NEMOTRON, QWEN3)
     }
 }
 
@@ -178,6 +214,7 @@ object ModelDownloader {
             if (done.length() == spec.size) continue
             done.delete()
             val part = partFile(dir, spec.name)
+            part.parentFile?.mkdirs() // 有的文件在子目录里（tokenizer/…）
             var badHashes = 0
             while (true) {
                 if (part.length() > spec.size) part.delete()
