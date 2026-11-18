@@ -99,9 +99,7 @@ class MainActivity : Activity() {
         summary = findViewById(R.id.summary)
         toggleBtn = findViewById(R.id.toggleBtn)
         providerCards = listOf(
-            findViewById(R.id.providerGemini), findViewById(R.id.providerQwen), findViewById(R.id.providerSplit),
-            findViewById(R.id.providerLocal),
-            findViewById(R.id.providerGeminiQwen),
+            findViewById(R.id.providerGemini), findViewById(R.id.providerLocal), findViewById(R.id.providerGeminiQwen),
         )
         sourceSpinner = findViewById(R.id.sourceLang)
         langSpinner = findViewById(R.id.targetLang)
@@ -158,7 +156,7 @@ class MainActivity : Activity() {
         // ---- 首页 ----
         providerCards.forEachIndexed { index, card ->
             card.setOnClickListener {
-                provider = index
+                provider = PROVIDER_OF_CARD[index]
                 applyProviderUi()
                 refreshHome()
             }
@@ -328,13 +326,11 @@ class MainActivity : Activity() {
     // ================= 首页 =================
 
     private fun applyProviderUi() {
-        providerCards.forEachIndexed { index, card -> card.isSelected = index == provider }
+        providerCards.forEachIndexed { index, card -> card.isSelected = PROVIDER_OF_CARD[index] == provider }
         providerHint.setText(
             when (provider) {
-                Prefs.PROVIDER_QWEN_SPLIT -> R.string.hint_split
                 Prefs.PROVIDER_QWEN_LOCAL -> R.string.hint_local
                 Prefs.PROVIDER_GEMINI_QWEN -> R.string.hint_gemini_qwen
-                Prefs.PROVIDER_QWEN -> R.string.hint_qwen
                 else -> R.string.hint_standard
             }
         )
@@ -350,15 +346,9 @@ class MainActivity : Activity() {
     /** 刷新首页上的摘要和三个入口右侧的状态。 */
     private fun refreshHome() {
         val service = when (provider) {
-            Prefs.PROVIDER_QWEN_SPLIT -> "通义千问 " + Prefs.QWEN_MODEL_LABELS[
-                modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
-            ].substringBefore("（") + " + 实时原文"
             Prefs.PROVIDER_QWEN_LOCAL -> "通义千问 " + Prefs.QWEN_MODEL_LABELS[
                 modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
             ].substringBefore("（") + " + 本地原文"
-            Prefs.PROVIDER_QWEN -> "通义千问 " + Prefs.QWEN_MODEL_LABELS[
-                modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
-            ].substringBefore("（")
             Prefs.PROVIDER_GEMINI_QWEN -> "Gemini + 通义千问 " + Prefs.QWEN_MODEL_LABELS[
                 modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
             ].substringBefore("（")
@@ -769,6 +759,10 @@ class MainActivity : Activity() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
     companion object {
+        /** 首页翻译方式卡片从上到下对应的翻译方式。 */
+        private val PROVIDER_OF_CARD = intArrayOf(
+            Prefs.PROVIDER_GEMINI, Prefs.PROVIDER_QWEN_LOCAL, Prefs.PROVIDER_GEMINI_QWEN,
+        )
         private const val PAGE_HOME = 0
         private const val PAGE_SERVICE = 1
         private const val PAGE_APPEARANCE = 2

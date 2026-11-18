@@ -119,32 +119,6 @@
                 </LinearLayout>
 
                 <LinearLayout
-                    android:id="@+id/providerQwen"
-                    style="@style/Choice">
-
-                    <TextView
-                        style="@style/ChoiceTitle"
-                        android:text="阿里 通义千问" />
-
-                    <TextView
-                        style="@style/Hint"
-                        android:text="同声传译，译文最准，一句说完才出" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/providerSplit"
-                    style="@style/Choice">
-
-                    <TextView
-                        style="@style/ChoiceTitle"
-                        android:text="阿里 通义千问 + 实时原文" />
-
-                    <TextView
-                        style="@style/Hint"
-                        android:text="原文边说边出，译文又快又准（推荐）" />
-                </LinearLayout>
-
-                <LinearLayout
                     android:id="@+id/providerLocal"
                     style="@style/Choice">
 

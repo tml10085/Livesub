@@ -2,8 +2,6 @@
 <resources>
     <string name="app_name">Livesub</string>
     <string name="hint_standard">Gemini 总是自动识别要翻译的语言；「视频语言」只是给原文识别的提示，一般选自动识别即可。</string>
-    <string name="hint_qwen">「视频语言」只对 Qwen3.5 生效，Qwen3.8 总是自动识别。选「繁體中文」时按「中文」翻译。</string>
-    <string name="hint_split">同时连两路：实时识别负责最下面蓝色的「正在说」一行，说话的同时就逐字出现；它下面一行是这半句的临时译文（会不断更新，可能不准）；通义千问同传一句说完后给出准确的原文和译文，成对显示在上面。「视频语言」指定后原文识别更准，主播说一种语言、背景音乐是另一种时尤其有用。</string>
     <string name="hint_local">实验功能。最下面蓝色的「正在说」一行由手机上的本地模型识别，不联网、几乎没有延迟；它下面一行是这半句的临时译文（会不断更新，可能不准）；上面成对的原文和译文仍由通义千问同传给出。本地模型在「翻译服务与 Key」里选择和下载，推荐 SenseVoice（韩语实测最准、最抗噪）。建议把「视频语言」设成实际的语言。</string>
     <string name="hint_local_model">「通义千问 + 本地原文」要用。SenseVoice（阿里开源）韩、日、中、英、粤都支持，实测韩语最准、最抗背景音，说话时约每 0.5 秒刷新一次；Nemotron（NVIDIA）逐字出，但韩语错字较多；Qwen3-ASR 0.6B（阿里开源，约 940 MB）放歌时不容易乱认，但慢十倍以上，蓝字刷新会明显变慢、更耗电。从 huggingface.co 下载，建议连 Wi-Fi（eduroam 可能下不了），中途断了可以接着下。</string>
     <string name="hint_qwen_options">Key 要和地域对应：在中国大陆的阿里云百炼申请的选“北京”，在国际站 Model Studio 申请的选“新加坡”。</string>

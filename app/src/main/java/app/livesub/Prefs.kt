@@ -6,9 +6,16 @@ import android.content.Context
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("livesub", Context.MODE_PRIVATE)
 
-    /** 翻译服务：PROVIDER_GEMINI 或 PROVIDER_QWEN。 */
+    /**
+     * 翻译方式：PROVIDER_GEMINI、PROVIDER_QWEN_LOCAL 或 PROVIDER_GEMINI_QWEN。
+     * 旧版本还有“通义千问”（1）和“通义千问 + 实时原文”（2），已删除；存的是它们时改用 Gemini + 通义千问。
+     */
     var provider: Int
-        get() = sp.getInt("provider", PROVIDER_GEMINI).coerceIn(PROVIDER_LABELS.indices)
+        get() = when (val p = sp.getInt("provider", PROVIDER_GEMINI)) {
+            PROVIDER_GEMINI, PROVIDER_QWEN_LOCAL, PROVIDER_GEMINI_QWEN -> p
+            REMOVED_QWEN, REMOVED_QWEN_SPLIT -> PROVIDER_GEMINI_QWEN
+            else -> PROVIDER_GEMINI
+        }
         set(value) = sp.edit().putInt("provider", value).apply()
 
     /** Gemini 的 Key（沿用旧版本的存储名）。 */
@@ -28,7 +35,7 @@ class Prefs(context: Context) {
         get() = sp.getInt("qwenModel", 0).coerceIn(QWEN_MODELS.indices)
         set(value) = sp.edit().putInt("qwenModel", value).apply()
 
-    /** 视频语言：0 = 自动识别。实时原文和 Qwen3.5 按它识别；Gemini 只当作提示；Qwen3.8 不支持。 */
+    /** 视频语言：0 = 自动识别。本地原文和 Qwen3.5 按它识别；Gemini 只当作提示；Qwen3.8 不支持。 */
     var sourceLangIndex: Int
         get() = sp.getInt("sourceLang", 0).coerceIn(SOURCE_LANG_CODES.indices)
         set(value) = sp.edit().putInt("sourceLang", value).apply()
@@ -135,9 +142,6 @@ class Prefs(context: Context) {
         get() = SOURCE_LANG_CODES[sourceLangIndex]
 
 
-    val providerLabel: String
-        get() = PROVIDER_LABELS[provider]
-
     val qwenModel: String
         get() = QWEN_MODELS[qwenModelIndex]
 
@@ -171,22 +175,16 @@ class Prefs(context: Context) {
         get() = TEXT_COLORS[textColorIndex]
 
     companion object {
+        // 数值存在设置里，不能改
         const val PROVIDER_GEMINI = 0
-        const val PROVIDER_QWEN = 1
-        /** 混合模式：通义千问同传出译文 + 流式识别实时出原文。和通义千问共用 Key、地域和模型。 */
-        const val PROVIDER_QWEN_SPLIT = 2
-        /** 实验：通义千问同传出译文 + 手机本地模型出原文。 */
+        private const val REMOVED_QWEN = 1
+        private const val REMOVED_QWEN_SPLIT = 2
+        /** 通义千问同传出正式译文 + 手机本地模型出蓝字。 */
         const val PROVIDER_QWEN_LOCAL = 3
         /** 混合模式：Gemini 出蓝字（正在说 + 临时译文），通义千问出正式原文和译文。两个 Key 都要。 */
         const val PROVIDER_GEMINI_QWEN = 4
-        val PROVIDER_LABELS = arrayOf(
-            "Google Gemini", "阿里 通义千问 Qwen", "阿里 通义千问 + 实时原文", "阿里 通义千问 + 本地原文",
-            "Gemini + 通义千问",
-        )
 
-        fun usesQwenKey(provider: Int) =
-            provider == PROVIDER_QWEN || provider == PROVIDER_QWEN_SPLIT || provider == PROVIDER_QWEN_LOCAL ||
-                provider == PROVIDER_GEMINI_QWEN
+        fun usesQwenKey(provider: Int) = provider == PROVIDER_QWEN_LOCAL || provider == PROVIDER_GEMINI_QWEN
 
         fun usesGeminiKey(provider: Int) = provider == PROVIDER_GEMINI || provider == PROVIDER_GEMINI_QWEN
 

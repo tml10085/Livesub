@@ -83,13 +83,11 @@ class CaptureService : Service(), Translator.Listener {
 
         val prefs = Prefs(this)
         val provider = prefs.provider
-        val qwen = provider == Prefs.PROVIDER_QWEN
-        val split = provider == Prefs.PROVIDER_QWEN_SPLIT
         val local = provider == Prefs.PROVIDER_QWEN_LOCAL
         val geminiQwen = provider == Prefs.PROVIDER_GEMINI_QWEN
         geminiOnly = provider == Prefs.PROVIDER_GEMINI
         // 通义千问的原文和译文是一小句一小句成对到的：原文不自己按标点换行，跟着译文一起换
-        pairedLines = qwen || split || local || geminiQwen
+        pairedLines = local || geminiQwen
         source = LineBuffer(punctuationBreaks = !pairedLines)
         val sourceLabel = Prefs.SOURCE_LANG_LABELS[prefs.sourceLangIndex]
         LogStore.startSession(
@@ -100,15 +98,11 @@ class CaptureService : Service(), Translator.Listener {
                         " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
                     local -> "服务：通义千问 + 本地原文 · 翻译：${prefs.qwenModel} · 正在说：${prefs.localModel.name}（手机本地） · 临时译文：${LiveTranslator.MODEL}" +
                         " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
-                    split -> "服务：通义千问 + 实时原文 · 翻译：${prefs.qwenModel} · 正在说：${QwenAsrClient.ASR_MODEL} · 临时译文：${LiveTranslator.MODEL}" +
-                        " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
-                    qwen -> "服务：通义千问 · 模型：${prefs.qwenModel} · 地域：${prefs.qwenRegionLabel}" +
-                        " · 源语言：$sourceLabel（仅 Qwen3.5 生效）"
                     else -> "服务：Gemini · 模型：${GeminiLiveClient.MODEL} · 视频语言提示：$sourceLabel"
                 },
                 "目标语言：${prefs.langLabel} (${
                     when {
-                        qwen || split || local || geminiQwen -> prefs.qwenLangCode
+                        local || geminiQwen -> prefs.qwenLangCode
                         else -> prefs.langCode
                     }
                 })",
@@ -139,7 +133,7 @@ class CaptureService : Service(), Translator.Listener {
                             "（小米：应用设置 → 权限管理 → 其他权限 → 显示悬浮窗）"
                     )
                 }
-                lastStatus = if (qwen || split || local || geminiQwen) "正在连接阿里云…" else "正在连接 Gemini…"
+                lastStatus = if (local || geminiQwen) "正在连接阿里云…" else "正在连接 Gemini…"
                 it.setStatus(lastStatus)
                 overlayScreen = currentScreen()
             }
@@ -159,14 +153,6 @@ class CaptureService : Service(), Translator.Listener {
                         SenseVoiceAsrClient(this, model, prefs.sourceLangCode, l)
                     }
                 }
-                split -> HybridClient(
-                    prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
-                    prefs.sourceLangCode, this, prefs.mtLangName
-                )
-                qwen -> QwenLiveClient(
-                    prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
-                    prefs.sourceLangCode, this
-                )
                 else -> GeminiLiveClient(prefs.apiKey, prefs.langCode, prefs.sourceLangCode, this)
             }
             translator?.start()
