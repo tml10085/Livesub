@@ -39,6 +39,9 @@ class CaptureService : Service(), Translator.Listener {
     private val translated = LineBuffer()
     private var source = LineBuffer()
     /** “正在说”的原文（混合模式）。 */
+    /** 只用 Gemini。 */
+    private var geminiOnly = false
+
     /** 原文跟着译文一起换行（通义千问的几种方式）。 */
     private var pairedLines = false
     private var liveText = ""
@@ -83,14 +86,18 @@ class CaptureService : Service(), Translator.Listener {
         val qwen = provider == Prefs.PROVIDER_QWEN
         val split = provider == Prefs.PROVIDER_QWEN_SPLIT
         val local = provider == Prefs.PROVIDER_QWEN_LOCAL
+        val geminiQwen = provider == Prefs.PROVIDER_GEMINI_QWEN
+        geminiOnly = provider == Prefs.PROVIDER_GEMINI
         // 通义千问的原文和译文是一小句一小句成对到的：原文不自己按标点换行，跟着译文一起换
-        pairedLines = qwen || split || local
+        pairedLines = qwen || split || local || geminiQwen
         source = LineBuffer(punctuationBreaks = !pairedLines)
         val sourceLabel = Prefs.SOURCE_LANG_LABELS[prefs.sourceLangIndex]
         LogStore.startSession(
-            this, prefs.saveLogs, prefs.activeKey,
+            this, prefs.saveLogs, prefs.activeKeys,
             listOf(
                 when {
+                    geminiQwen -> "服务：Gemini + 通义千问 · 正式译文：${prefs.qwenModel} · 蓝字：${GeminiLiveClient.MODEL}" +
+                        " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
                     local -> "服务：通义千问 + 本地原文 · 翻译：${prefs.qwenModel} · 正在说：${prefs.localModel.name}（手机本地） · 临时译文：${LiveTranslator.MODEL}" +
                         " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
                     split -> "服务：通义千问 + 实时原文 · 翻译：${prefs.qwenModel} · 正在说：${QwenAsrClient.ASR_MODEL} · 临时译文：${LiveTranslator.MODEL}" +
@@ -101,7 +108,7 @@ class CaptureService : Service(), Translator.Listener {
                 },
                 "目标语言：${prefs.langLabel} (${
                     when {
-                        qwen || split || local -> prefs.qwenLangCode
+                        qwen || split || local || geminiQwen -> prefs.qwenLangCode
                         else -> prefs.langCode
                     }
                 })",
@@ -132,11 +139,15 @@ class CaptureService : Service(), Translator.Listener {
                             "（小米：应用设置 → 权限管理 → 其他权限 → 显示悬浮窗）"
                     )
                 }
-                lastStatus = if (qwen || split || local) "正在连接阿里云…" else "正在连接 Gemini…"
+                lastStatus = if (qwen || split || local || geminiQwen) "正在连接阿里云…" else "正在连接 Gemini…"
                 it.setStatus(lastStatus)
                 overlayScreen = currentScreen()
             }
             translator = when {
+                geminiQwen -> GeminiHybridClient(
+                    prefs.apiKey, prefs.langCode, prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex,
+                    prefs.qwenLangCode, prefs.sourceLangCode, this
+                )
                 local -> HybridClient(
                     prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
                     prefs.sourceLangCode, this, prefs.mtLangName
@@ -343,6 +354,11 @@ class CaptureService : Service(), Translator.Listener {
     }
 
     override fun onOutput(text: String) {
+        // 只用 Gemini 时：单独成段的语气词（“那个，”“嗯”）不显示，它们逐段直译出来只会让字幕更碎
+        if (geminiOnly && FILLER.matches(text)) {
+            LogStore.log("字幕", "不显示语气词：$text")
+            return
+        }
         main.post {
             // 正式译文到了，而“正在说”的那一段已经说完：蓝色两行讲的是同一句，马上收起，不再重复
             if (liveDone && liveText.isNotEmpty()) {
@@ -520,6 +536,11 @@ class CaptureService : Service(), Translator.Listener {
         const val EXTRA_DATA = "data"
         private const val CHANNEL_ID = "livesub"
         private const val LIVE_LINGER_MS = 4000L
+        /**
+         * 只有语气词的一段译文：“嗯”“呃”，或者带逗号、句号的“那个，”。
+         * 不带标点的“那个”“这个”可能是半句话（后面接“问题”），不算。
+         */
+        private val FILLER = Regex("^\\s*(?:(?:嗯+|呃+|额+|唔+)[\\s，,。.…~～]*|(?:那个|这个)\\s*[，,。.…]+\\s*)$")
         private const val NOTIFICATION_ID = 1
         private const val OUT_CHUNK = 1600
 

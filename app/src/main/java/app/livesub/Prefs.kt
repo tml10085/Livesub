@@ -123,9 +123,12 @@ class Prefs(context: Context) {
         editor.apply()
     }
 
-    /** 当前服务商用的 Key。 */
-    val activeKey: String
-        get() = if (usesQwenKey(provider)) qwenKey else apiKey
+    /** 当前服务商要用的 Key（Gemini + 通义千问 要两个）。 */
+    val activeKeys: List<String>
+        get() = buildList {
+            if (usesGeminiKey(provider)) add(apiKey)
+            if (usesQwenKey(provider)) add(qwenKey)
+        }
 
     /** 源语言代码，空字符串 = 自动识别。 */
     val sourceLangCode: String
@@ -174,12 +177,18 @@ class Prefs(context: Context) {
         const val PROVIDER_QWEN_SPLIT = 2
         /** 实验：通义千问同传出译文 + 手机本地模型出原文。 */
         const val PROVIDER_QWEN_LOCAL = 3
+        /** 混合模式：Gemini 出蓝字（正在说 + 临时译文），通义千问出正式原文和译文。两个 Key 都要。 */
+        const val PROVIDER_GEMINI_QWEN = 4
         val PROVIDER_LABELS = arrayOf(
             "Google Gemini", "阿里 通义千问 Qwen", "阿里 通义千问 + 实时原文", "阿里 通义千问 + 本地原文",
+            "Gemini + 通义千问",
         )
 
         fun usesQwenKey(provider: Int) =
-            provider == PROVIDER_QWEN || provider == PROVIDER_QWEN_SPLIT || provider == PROVIDER_QWEN_LOCAL
+            provider == PROVIDER_QWEN || provider == PROVIDER_QWEN_SPLIT || provider == PROVIDER_QWEN_LOCAL ||
+                provider == PROVIDER_GEMINI_QWEN
+
+        fun usesGeminiKey(provider: Int) = provider == PROVIDER_GEMINI || provider == PROVIDER_GEMINI_QWEN
 
         val SOURCE_LANG_LABELS = arrayOf("自动识别", "韩语", "日语", "英语", "中文")
         val SOURCE_LANG_CODES = arrayOf("", "ko", "ja", "en", "zh")

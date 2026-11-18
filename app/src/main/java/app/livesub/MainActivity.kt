@@ -101,6 +101,7 @@ class MainActivity : Activity() {
         providerCards = listOf(
             findViewById(R.id.providerGemini), findViewById(R.id.providerQwen), findViewById(R.id.providerSplit),
             findViewById(R.id.providerLocal),
+            findViewById(R.id.providerGeminiQwen),
         )
         sourceSpinner = findViewById(R.id.sourceLang)
         langSpinner = findViewById(R.id.targetLang)
@@ -332,14 +333,19 @@ class MainActivity : Activity() {
             when (provider) {
                 Prefs.PROVIDER_QWEN_SPLIT -> R.string.hint_split
                 Prefs.PROVIDER_QWEN_LOCAL -> R.string.hint_local
+                Prefs.PROVIDER_GEMINI_QWEN -> R.string.hint_gemini_qwen
                 Prefs.PROVIDER_QWEN -> R.string.hint_qwen
                 else -> R.string.hint_standard
             }
         )
     }
 
-    private fun activeKey(): String =
-        (if (Prefs.usesQwenKey(provider)) qwenKeyEdit else geminiKeyEdit).text.toString().trim()
+    /** 当前翻译方式还缺哪个 Key：null = 都填了。 */
+    private fun missingKey(): EditText? = when {
+        Prefs.usesGeminiKey(provider) && geminiKeyEdit.text.isBlank() -> geminiKeyEdit
+        Prefs.usesQwenKey(provider) && qwenKeyEdit.text.isBlank() -> qwenKeyEdit
+        else -> null
+    }
 
     /** 刷新首页上的摘要和三个入口右侧的状态。 */
     private fun refreshHome() {
@@ -353,6 +359,9 @@ class MainActivity : Activity() {
             Prefs.PROVIDER_QWEN -> "通义千问 " + Prefs.QWEN_MODEL_LABELS[
                 modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
             ].substringBefore("（")
+            Prefs.PROVIDER_GEMINI_QWEN -> "Gemini + 通义千问 " + Prefs.QWEN_MODEL_LABELS[
+                modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
+            ].substringBefore("（")
             else -> "Gemini"
         }
         val sourceIndex = sourceSpinner.selectedItemPosition.coerceIn(Prefs.SOURCE_LANG_LABELS.indices)
@@ -361,9 +370,10 @@ class MainActivity : Activity() {
         summary.text = "$service · $source → $target"
 
         // 当前翻译方式要用的 Key 填了没有
-        val hasKey = activeKey().isNotEmpty()
+        val hasKey = missingKey() == null
         val needModel = provider == Prefs.PROVIDER_QWEN_LOCAL && !selectedLocalModel().isReady(this)
         navServiceValue.text = when {
+            !hasKey && Prefs.usesGeminiKey(provider) && Prefs.usesQwenKey(provider) -> "两个 Key 都要填"
             !hasKey -> "还没填 Key"
             needModel && ModelDownloader.running -> "模型下载中"
             needModel -> "还没下载本地模型"
@@ -636,12 +646,11 @@ class MainActivity : Activity() {
 
     private fun onStartClicked() {
         savePrefs()
-        if (activeKey().isEmpty()) {
+        missingKey()?.let { edit ->
             // 直接带到填 Key 的地方
-            val qwen = Prefs.usesQwenKey(provider)
-            toast(if (qwen) "请先填写阿里云百炼的 API Key" else "请先填写 Gemini API Key")
+            toast(if (edit === qwenKeyEdit) "请先填写阿里云百炼的 API Key" else "请先填写 Gemini API Key")
             showPage(PAGE_SERVICE)
-            (if (qwen) qwenKeyEdit else geminiKeyEdit).requestFocus()
+            edit.requestFocus()
             return
         }
         if (provider == Prefs.PROVIDER_QWEN_LOCAL && !selectedLocalModel().isReady(this)) {

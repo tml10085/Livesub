@@ -28,7 +28,7 @@ object LogStore {
     private val nameFormat = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
 
     @Volatile private var enabled = false
-    @Volatile private var secret = ""
+    @Volatile private var secrets: List<String> = emptyList()
     // 以下只在 io 线程访问
     private var writer: BufferedWriter? = null
     private var file: File? = null
@@ -39,9 +39,10 @@ object LogStore {
     fun logDir(context: Context): File = File(context.filesDir, "logs")
 
     /** 开始一次新的翻译会话。enabled=false 时什么都不写。 */
-    fun startSession(context: Context, enabled: Boolean, apiKey: String, header: List<String>) {
+    /** keys：要从日志里隐去的 API Key（混合模式会同时用到两个）。 */
+    fun startSession(context: Context, enabled: Boolean, keys: List<String>, header: List<String>) {
         this.enabled = enabled
-        this.secret = apiKey
+        this.secrets = keys.filter { it.length >= 8 }
         if (!enabled) return
         val dir = logDir(context)
         val appVersion = try {
@@ -90,8 +91,11 @@ object LogStore {
     fun latestFile(context: Context): File? =
         logDir(context).listFiles()?.filter { it.isFile && it.length() > 0 }?.maxByOrNull { it.lastModified() }
 
-    private fun redact(text: String): String =
-        if (secret.length >= 8) text.replace(secret, "***") else text
+    private fun redact(text: String): String {
+        var t = text
+        for (s in secrets) t = t.replace(s, "***")
+        return t
+    }
 
     private fun writeLine(line: String) {
         val w = writer ?: return

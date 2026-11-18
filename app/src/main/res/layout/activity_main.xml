@@ -157,6 +157,19 @@
                         android:text="原文在手机上识别，不联网、零延迟；需先下载模型（约 230 MB 起）" />
                 </LinearLayout>
 
+                <LinearLayout
+                    android:id="@+id/providerGeminiQwen"
+                    style="@style/Choice">
+
+                    <TextView
+                        style="@style/ChoiceTitle"
+                        android:text="Gemini + 通义千问" />
+
+                    <TextView
+                        style="@style/Hint"
+                        android:text="Gemini 边说边出临时字幕，通义千问给准确整句；两个 Key 都要填" />
+                </LinearLayout>
+
             </LinearLayout>
 
             <LinearLayout style="@style/Card">
