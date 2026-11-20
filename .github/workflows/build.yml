@@ -48,10 +48,8 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/livesub-release.jks"
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Livesub-${{ github.run_number }}
-          path: Livesub-*.apk
+      # 不再另存构建产物（Artifacts）：APK 已经发布在 Releases 里，另存一份只会占满免费的存储额度，
+      # 额度满了这一步失败，后面的发布也跟着不执行。
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
