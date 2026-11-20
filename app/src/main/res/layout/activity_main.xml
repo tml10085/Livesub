@@ -124,7 +124,7 @@
 
                     <TextView
                         style="@style/ChoiceTitle"
-                        android:text="阿里 通义千问 + 本地原文（实验）" />
+                        android:text="阿里 通义千问 + 本地原文" />
 
                     <TextView
                         style="@style/Hint"
