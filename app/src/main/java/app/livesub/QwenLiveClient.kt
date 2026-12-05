@@ -55,6 +55,9 @@ class QwenLiveClient(
     @Volatile private var retryingFormat = false
     /** 因为上传太慢主动换连接，这次断开不算失败。 */
     @Volatile private var uplinkReconnect = false
+    /** 最后一次收到服务器消息的时间。 */
+    @Volatile private var lastServerAt = 0L
+    private val idleRefresh = IdleRefresh()
 
     @Volatile private var ws: WebSocket? = null
     @Volatile private var ready = false
@@ -218,10 +221,16 @@ class QwenLiveClient(
             return
         }
         audio.backlog.noteServerActivity()
+        lastServerAt = SystemClock.elapsedRealtime()
         val type = msg.optString("type")
         // 会话配置完整记下来，方便核对服务器实际用的断句参数
         val clip = if (type == "session.created" || type == "session.updated") 2000 else 300
-        if (type !in QUIET_TYPES) log("#$gen 收到 $type：${LogStore.clip(raw, clip)}")
+        when {
+            type in QUIET_TYPES -> {}
+            // 每个小分句都会来一条，内容没用，只记一下
+            type == "response.inference_unit_finished" -> log("#$gen 一小句结束")
+            else -> log("#$gen 收到 $type：${LogStore.clip(raw, clip)}")
+        }
         if (type == "input_audio_buffer.speech_stopped" && msg.has("audio_end_ms")) {
             // 服务器在它收到的声音里第几毫秒判定说完；和已经交出去的声音比，就知道它落后多少（含判定说完要等的静音）
             val end = msg.optLong("audio_end_ms")
@@ -372,6 +381,14 @@ class QwenLiveClient(
     override fun sendAudio(pcm: ByteArray) {
         if (stopped) return
         val socket = ws
+        if (ready && socket != null &&
+            idleRefresh.check(SystemClock.elapsedRealtime(), pcm, lastServerAt, connectedAt)
+        ) {
+            log("服务器 ${IdleRefresh.SERVER_IDLE_MS / 1000} 秒以上没有消息，趁现在安静换一条新连接，免得开始说话时卡住")
+            uplinkReconnect = true
+            socket.cancel()
+            return
+        }
         when (audio.send(if (ready) socket else null, pcm)) {
             AliAudioSender.Result.OK -> {}
             AliAudioSender.Result.RECONNECT -> {

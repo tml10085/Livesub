@@ -70,7 +70,7 @@ class GeminiHybridClient(
             }
 
             override fun onOutput(text: String) {
-                if (geminiFailed) return
+                if (geminiFailed || Filler.matches(text)) return
                 update { line.addTranslation(text) }
             }
 
@@ -143,7 +143,9 @@ class GeminiHybridClient(
  * Gemini 的蓝字内容：一段一段的（原文, 译文）。Gemini 先给一小段原文，紧接着给它的译文，
  * 所以译文接在最近一段原文后面；同一段原文也可能没有译文，或者有几段译文。
  *
- * 通义千问给出一小句正式原文时，按字数（只数字母和数字）从开头去掉对应的几段。
+ * 通义千问给出一小句正式原文时，按字数（只数字母和数字）从开头去掉对应的部分：
+ * 整段被覆盖就整段去掉；一段跨在两句之间且覆盖到了句末，就在句末切开；
+ * 只覆盖了开头一部分，就去掉原文开头对应的字，译文按同样的比例在最近的标点处切掉。
  * 两边识别的是同一段声音，字数大致相同；对齐只是大致准确。
  *
  * 不是线程安全的，调用方自己加锁。
@@ -177,12 +179,35 @@ class GeminiLiveLine {
         if (n == 0) return false
         pending += n
         var changed = false
-        while (pieces.isNotEmpty()) {
-            val first = letters(pieces[0].original)
-            // 一段原文超过一半已经被覆盖，就整段去掉（连同它的译文）
-            if (first > 0 && pending * 2 <= first) break
-            pending = (pending - first).coerceAtLeast(0)
-            pieces.removeAt(0)
+        while (pieces.isNotEmpty() && pending > 0) {
+            val piece = pieces[0]
+            // 这一段跨在两句之间（“편해. 이렇게”）：覆盖到了句末，就只去掉前一句的部分，
+            // 译文也去掉对应的前一句，免得已经正式显示过的半句又在蓝字里出现一次
+            val end = sentenceEnd(piece.original)
+            if (end > 0) {
+                val before = letters(piece.original.substring(0, end))
+                if (before > 0 && pending * 2 > before) {
+                    piece.original = piece.original.substring(end)
+                    val tEnd = sentenceEnd(piece.translation, requireMore = false)
+                    if (tEnd > 0) piece.translation = piece.translation.substring(tEnd)
+                    pending = (pending - before).coerceAtLeast(0)
+                    changed = true
+                    continue
+                }
+            }
+            val first = letters(piece.original)
+            if (first == 0 || pending >= first) {
+                // 整段都被覆盖了：连同它的译文去掉
+                pending = (pending - first).coerceAtLeast(0)
+                pieces.removeAt(0)
+                changed = true
+                continue
+            }
+            // 只覆盖了开头一部分（Gemini 的原文常常不带标点，切不出整句）：
+            // 原文去掉开头对应的字，译文按同样的比例在最近的标点处切掉
+            trimFront(piece, pending, first)
+            pending = 0
+            if (letters(piece.original) == 0) pieces.removeAt(0)
             changed = true
         }
         if (pieces.isEmpty()) pending = 0
@@ -215,8 +240,52 @@ class GeminiLiveLine {
 
     private fun letters(s: String) = s.count { it.isLetterOrDigit() }
 
+    /** 去掉 piece 原文开头的 n 个字（到词尾为止），译文按比例在标点处切掉开头。first：原文原来的字数。 */
+    private fun trimFront(piece: Piece, n: Int, first: Int) {
+        var seen = 0
+        var i = 0
+        val o = piece.original
+        while (i < o.length && seen < n) {
+            if (o[i].isLetterOrDigit()) seen++
+            i++
+        }
+        // 覆盖到一个词的中间时，这个词剩下的部分也去掉
+        while (i < o.length && !o[i].isWhitespace()) i++
+        piece.original = o.substring(i).trimStart()
+
+        val t = piece.translation
+        val total = letters(t)
+        if (total == 0) return
+        val share = n.toDouble() / first
+        var cut = -1
+        var count = 0
+        for (k in t.indices) {
+            if (t[k].isLetterOrDigit()) count++
+            if (t[k] in CLAUSE_ENDS && count > 0 && count.toDouble() / total <= share + SHARE_SLACK) cut = k + 1
+        }
+        if (cut > 0) piece.translation = t.substring(cut).trimStart()
+    }
+
+    /**
+     * 第一个句末标点之后的位置；没有句末标点返回 -1。
+     * requireMore：标点后面还得有字（说明这一段跨在两句之间），否则也返回 -1。
+     */
+    private fun sentenceEnd(s: String, requireMore: Boolean = true): Int {
+        val i = s.indexOfFirst { it in SENTENCE_ENDS }
+        if (i < 0) return -1
+        var end = i + 1
+        while (end < s.length && s[end] in SENTENCE_ENDS) end++
+        if (requireMore && s.substring(end).none { it.isLetterOrDigit() }) return -1
+        return end
+    }
+
     companion object {
         private const val MAX_PIECES = 12
         private const val MAX_CARRY = 60
+        private val SENTENCE_ENDS = setOf('.', '?', '!', '。', '？', '！', '…')
+        /** 译文按比例切时可以切在这些标点后面（包括逗号）。 */
+        private val CLAUSE_ENDS = SENTENCE_ENDS + setOf('，', ',', '；', ';')
+        /** 按比例切译文时允许多切一点。 */
+        private const val SHARE_SLACK = 0.15
     }
 }

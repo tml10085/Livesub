@@ -112,6 +112,11 @@ class AudioUplink(
     private var bytes = 0L
     /** 每 100 ms 的声音平均要发多少字节（PCM 约 4.3 KB，Opus 约 0.4 KB）。每条连接按实际重新统计。 */
     private var bytesPerChunk = PCM_BYTES_PER_CHUNK
+    /**
+     * bytesPerChunk 的下限：正常说话时每块的大小。静音时 Opus 数据很小，长时间静音会把平均值拉得很低
+     * （实测 4 分钟静音后只剩一半），允许排队的量跟着变小，一开始说话就容易被误判为“追不上”。
+     */
+    private var minBytesPerChunk = PCM_BYTES_PER_CHUNK
 
     /** 这条连接上已经交出去的声音有多长（毫秒）。服务器回报的时间点和它比，就知道服务器落后多少。 */
     @Volatile var streamAudioMs = 0L
@@ -134,6 +139,8 @@ class AudioUplink(
         chunks = 0
         bytes = 0
         bytesPerChunk = if (opus) OPUS_BYTES_PER_CHUNK else PCM_BYTES_PER_CHUNK
+        // 取默认估计的九成：实际每块常比默认估计略小，下限只用来挡住静音把平均值拉低一大截
+        minBytesPerChunk = bytesPerChunk * 0.9
         streamAudioMs = 0
         windowStart = 0
         windowWritten = 0
@@ -195,7 +202,7 @@ class AudioUplink(
             bytes += message.length
         }
         chunks++
-        if (chunks >= 20) bytesPerChunk = bytes.toDouble() / chunks
+        if (chunks >= 20) bytesPerChunk = maxOf(bytes.toDouble() / chunks, minBytesPerChunk)
         streamAudioMs += chunk.size / BYTES_PER_MS
         backlog.noteSent(chunk)
         return message.length

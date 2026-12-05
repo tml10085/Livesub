@@ -341,7 +341,7 @@ class CaptureService : Service(), Translator.Listener {
 
     override fun onOutput(text: String) {
         // 只用 Gemini 时：单独成段的语气词（“那个，”“嗯”）不显示，它们逐段直译出来只会让字幕更碎
-        if (geminiOnly && FILLER.matches(text)) {
+        if (geminiOnly && Filler.matches(text)) {
             LogStore.log("字幕", "不显示语气词：$text")
             return
         }
@@ -522,11 +522,6 @@ class CaptureService : Service(), Translator.Listener {
         const val EXTRA_DATA = "data"
         private const val CHANNEL_ID = "livesub"
         private const val LIVE_LINGER_MS = 4000L
-        /**
-         * 只有语气词的一段译文：“嗯”“呃”，或者带逗号、句号的“那个，”。
-         * 不带标点的“那个”“这个”可能是半句话（后面接“问题”），不算。
-         */
-        private val FILLER = Regex("^\\s*(?:(?:嗯+|呃+|额+|唔+)[\\s，,。.…~～]*|(?:那个|这个)\\s*[，,。.…]+\\s*)$")
         private const val NOTIFICATION_ID = 1
         private const val OUT_CHUNK = 1600
 
