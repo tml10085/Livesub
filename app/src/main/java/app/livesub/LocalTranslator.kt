@@ -68,6 +68,8 @@ class LocalTranslator(
     private val context = ArrayDeque<String>()
     private var chainSegment = -1
     private var chainPrev: String? = null
+    /** chainPrev 是从哪一版原文翻出来的。 */
+    private var chainPrevSource = ""
     private var chainLastText = ""
 
     @Volatile var liveDisabled = false
@@ -217,7 +219,10 @@ class LocalTranslator(
             chainLastText = ""
         }
         if (text == chainLastText) return
-        val r = call(Prompts.stream(target, text, context.toList(), chainPrev), liveTimeoutMs) ?: return
+        // 本地识别每次整段重认，开头常被改掉（“만약 또 우리”→“많은 또 우리”）。开头变了还把上一版译文给模型，
+        // 它会照着沿用旧的开头，错的半句一直挂着；所以只在原文开头没变、只是往后长时才带上一版译文。
+        val previous = chainPrev?.takeIf { Prompts.sameStart(chainPrevSource, text) }
+        val r = call(Prompts.stream(target, text, context.toList(), previous), liveTimeoutMs) ?: return
         if (r.aborted) {
             log("临时译文超时（${r.totalMs / 1000.0} 秒），跳过")
             noteLiveTime(r.totalMs)
@@ -229,6 +234,7 @@ class LocalTranslator(
         chainLastText = text
         if (translation.isEmpty()) return
         chainPrev = translation
+        chainPrevSource = text
         val current = synchronized(lock) { !stopped && liveSegment == segment }
         if (current) callback.onLive(segment, translation)
     }
@@ -317,6 +323,16 @@ class LocalTranslator(
             sb.append("状态：进行中\n\n请结合背景信息将以下文本翻译为").append(target.zhName)
             sb.append("，注意只需要输出翻译后的结果，不要额外解释。\n\n【待翻译文本】\n").append(text)
             return sb.append(END).toString()
+        }
+
+        /** 新一版原文是不是沿用了旧一版的开头（只比字母和数字，旧版至少 80% 原样保留）。 */
+        fun sameStart(old: String, new: String): Boolean {
+            val a = old.filter { it.isLetterOrDigit() }
+            val b = new.filter { it.isLetterOrDigit() }
+            if (a.isEmpty()) return false
+            var n = 0
+            while (n < a.length && n < b.length && a[n] == b[n]) n++
+            return n * 5 >= a.length * 4
         }
 
         /** 模型输出只要第一行。 */
