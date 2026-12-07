@@ -16,7 +16,8 @@ package app.livesub
 class HybridClient(
     apiKey: String,
     model: String,
-    regionIndex: Int,
+    /** 通义千问服务地址（https://…），见 Prefs.qwenBaseUrl。 */
+    baseUrl: String,
     targetLang: String,
     sourceLang: String,
     private val listener: Translator.Listener,
@@ -29,7 +30,7 @@ class HybridClient(
     @Volatile private var asrFailed = false
 
     private val translator = QwenLiveClient(
-        apiKey, model, regionIndex, targetLang, sourceLang,
+        apiKey, model, baseUrl, targetLang, sourceLang,
         object : Translator.Listener {
             override fun onStatus(text: String) = listener.onStatus(text)
 
@@ -56,7 +57,7 @@ class HybridClient(
     )
 
     /** “正在说”的半句话的临时译文。 */
-    private val liveTranslator = LiveTranslator.dashScope(apiKey, regionIndex, sourceLang, liveTargetLang) { text ->
+    private val liveTranslator = LiveTranslator.dashScope(apiKey, baseUrl, sourceLang, liveTargetLang) { text ->
         if (!asrFailed) listener.onLiveTranslation(text)
     }
 

@@ -9,8 +9,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- 允许 http：只在「Livesub 服务器」填 http:// 地址时用到（服务器还没配好 HTTPS 时测试用），
+         百炼和 Gemini 的地址都是 https。 -->
     <application
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"

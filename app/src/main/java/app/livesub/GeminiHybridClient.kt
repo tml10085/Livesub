@@ -22,7 +22,8 @@ class GeminiHybridClient(
     geminiTargetLang: String,
     qwenKey: String,
     qwenModel: String,
-    qwenRegionIndex: Int,
+    /** 通义千问服务地址（https://…），见 Prefs.qwenBaseUrl。 */
+    qwenBaseUrl: String,
     qwenTargetLang: String,
     sourceLang: String,
     private val listener: Translator.Listener,
@@ -34,7 +35,7 @@ class GeminiHybridClient(
     private var quietTask: ScheduledFuture<*>? = null
 
     private val translator = QwenLiveClient(
-        qwenKey, qwenModel, qwenRegionIndex, qwenTargetLang, sourceLang,
+        qwenKey, qwenModel, qwenBaseUrl, qwenTargetLang, sourceLang,
         object : Translator.Listener {
             override fun onStatus(text: String) = listener.onStatus(text)
 

@@ -56,6 +56,10 @@ class MainActivity : Activity() {
     private lateinit var geminiKeyEdit: EditText
     private lateinit var qwenKeyEdit: EditText
     private lateinit var regionSpinner: Spinner
+    private lateinit var relayGroup: View
+    private lateinit var relayUrlEdit: EditText
+    private lateinit var relayStatus: TextView
+    private lateinit var getQwenKey: View
     private lateinit var modelSpinner: Spinner
     private lateinit var localModelSpinner: Spinner
     private lateinit var localModelStatus: TextView
@@ -110,6 +114,10 @@ class MainActivity : Activity() {
         geminiKeyEdit = findViewById(R.id.geminiKey)
         qwenKeyEdit = findViewById(R.id.qwenKey)
         regionSpinner = findViewById(R.id.qwenRegion)
+        relayGroup = findViewById(R.id.relayGroup)
+        relayUrlEdit = findViewById(R.id.relayUrl)
+        relayStatus = findViewById(R.id.relayStatus)
+        getQwenKey = findViewById(R.id.getQwenKey)
         modelSpinner = findViewById(R.id.qwenModel)
         localModelSpinner = findViewById(R.id.localModel)
         localModelStatus = findViewById(R.id.localModelStatus)
@@ -142,6 +150,7 @@ class MainActivity : Activity() {
         geminiKeyEdit.setText(prefs.apiKey)
         qwenKeyEdit.setText(prefs.qwenKey)
         regionSpinner.setSelection(prefs.qwenRegionIndex)
+        relayUrlEdit.setText(prefs.relayUrl)
         modelSpinner.setSelection(prefs.qwenModelIndex)
         sourceSpinner.setSelection(prefs.sourceLangIndex)
         langSpinner.setSelection(prefs.langIndex.coerceIn(Prefs.LANG_CODES.indices))
@@ -196,7 +205,17 @@ class MainActivity : Activity() {
         setupKeyField(geminiKeyEdit, findViewById(R.id.showGeminiKey))
         setupKeyField(qwenKeyEdit, findViewById(R.id.showQwenKey))
         findViewById<View>(R.id.getGeminiKey).setOnClickListener { openUrl("https://aistudio.google.com/apikey") }
-        findViewById<View>(R.id.getQwenKey).setOnClickListener {
+        regionSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                applyRegionUi()
+                refreshHome()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        applyRegionUi()
+        findViewById<View>(R.id.relayCheck).setOnClickListener { checkRelayQuota() }
+        getQwenKey.setOnClickListener {
             openUrl(
                 if (regionSpinner.selectedItemPosition == 0) {
                     "https://bailian.console.aliyun.com/"
@@ -336,11 +355,76 @@ class MainActivity : Activity() {
         )
     }
 
-    /** 当前翻译方式还缺哪个 Key：null = 都填了。 */
+    /** 当前翻译方式还缺哪个 Key（或 Livesub 服务器地址）：null = 都填了。 */
     private fun missingKey(): EditText? = when {
         Prefs.usesGeminiKey(provider) && geminiKeyEdit.text.isBlank() -> geminiKeyEdit
         Prefs.usesQwenKey(provider) && qwenKeyEdit.text.isBlank() -> qwenKeyEdit
+        Prefs.usesQwenKey(provider) && usesRelay() && relayUrlEdit.text.isBlank() -> relayUrlEdit
         else -> null
+    }
+
+    private fun usesRelay() = regionSpinner.selectedItemPosition == Prefs.QWEN_REGION_RELAY
+
+    /** 地域选“Livesub 服务器”时：显示服务器地址，Key 一栏改填账号令牌，不显示“获取 Key”。 */
+    private fun applyRegionUi() {
+        val relay = usesRelay()
+        relayGroup.visibility = if (relay) View.VISIBLE else View.GONE
+        getQwenKey.visibility = if (relay) View.GONE else View.VISIBLE
+        qwenKeyEdit.hint = if (relay) "粘贴账号令牌（ls_ 开头）" else "粘贴阿里云百炼 API Key"
+        if (relay) {
+            relayStatus.text = if (relayUrlEdit.text.trim().startsWith("http://")) {
+                "http:// 只用于测试：令牌和声音不加密传输"
+            } else {
+                ""
+            }
+        }
+    }
+
+    /** 向 Livesub 服务器查询账号剩余时长。 */
+    private fun checkRelayQuota() {
+        val base = Prefs.normalizeRelayUrl(relayUrlEdit.text.toString())
+        val token = qwenKeyEdit.text.toString().trim()
+        if (base.isEmpty() || token.isEmpty()) {
+            toast("请先填写服务器地址和账号令牌")
+            return
+        }
+        relayStatus.setTextColor(getColor(R.color.text_secondary))
+        relayStatus.text = "正在查询…"
+        Thread {
+            val (ok, text) = try {
+                val http = okhttp3.OkHttpClient.Builder()
+                    .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .build()
+                val request = okhttp3.Request.Builder()
+                    .url("$base/v1/me")
+                    .header("Authorization", "Bearer $token")
+                    .build()
+                http.newCall(request).execute().use { response ->
+                    val json = org.json.JSONObject(response.body?.string().orEmpty())
+                    if (!response.isSuccessful) {
+                        false to (json.optJSONObject("error")?.optString("message")
+                            ?.takeIf { it.isNotBlank() } ?: "HTTP ${response.code}")
+                    } else {
+                        val hours = json.optLong("remaining_seconds") / 3600.0
+                        val expires = json.optLong("expires_at")
+                        val until = if (expires > 0) {
+                            "，" + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+                                .format(java.util.Date(expires * 1000)) + " 到期"
+                        } else {
+                            ""
+                        }
+                        val state = if (json.optBoolean("disabled")) "（已停用）" else ""
+                        true to "剩余 ${"%.1f".format(hours)} 小时$until$state"
+                    }
+                }
+            } catch (e: Exception) {
+                false to "查询失败：${e.message ?: e.javaClass.simpleName}"
+            }
+            runOnUiThread {
+                relayStatus.text = text
+                relayStatus.setTextColor(getColor(if (ok) R.color.text_secondary else R.color.danger))
+            }
+        }.start()
     }
 
     /** 刷新首页上的摘要和三个入口右侧的状态。 */
@@ -499,6 +583,7 @@ class MainActivity : Activity() {
         prefs.apiKey = geminiKeyEdit.text.toString().trim()
         prefs.qwenKey = qwenKeyEdit.text.toString().trim()
         prefs.qwenRegionIndex = regionSpinner.selectedItemPosition
+        prefs.relayUrl = relayUrlEdit.text.toString().trim()
         prefs.qwenModelIndex = modelSpinner.selectedItemPosition
         prefs.sourceLangIndex = sourceSpinner.selectedItemPosition
         prefs.langIndex = langSpinner.selectedItemPosition
@@ -638,7 +723,14 @@ class MainActivity : Activity() {
         savePrefs()
         missingKey()?.let { edit ->
             // 直接带到填 Key 的地方
-            toast(if (edit === qwenKeyEdit) "请先填写阿里云百炼的 API Key" else "请先填写 Gemini API Key")
+            toast(
+                when {
+                    edit === relayUrlEdit -> "请先填写 Livesub 服务器地址"
+                    edit === qwenKeyEdit && usesRelay() -> "请先填写账号令牌"
+                    edit === qwenKeyEdit -> "请先填写阿里云百炼的 API Key"
+                    else -> "请先填写 Gemini API Key"
+                }
+            )
             showPage(PAGE_SERVICE)
             edit.requestFocus()
             return

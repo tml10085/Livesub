@@ -27,12 +27,15 @@ import java.util.concurrent.TimeUnit
  *
  * 用的是旧的共享域名（dashscope / dashscope-intl），这样只需要 API Key，不需要业务空间 ID。
  * 官方说明这两个域名仍可正常使用。
+ *
+ * 也可以连 Livesub 服务器（server/ 目录）：路径和协议跟百炼一样，Key 换成账号令牌，
+ * 服务器用自己的 Key 转发并计时。它的提示用 error 事件发来，code 以 Livesub 开头，message 直接给用户看。
  */
 class QwenLiveClient(
     private val apiKey: String,
     private val model: String,
-    /** 0 = 北京，1 = 新加坡。 */
-    private val regionIndex: Int,
+    /** 服务地址（https://…）：百炼北京、新加坡，或 Livesub 服务器。见 Prefs.qwenBaseUrl。 */
+    private val baseUrl: String,
     /** 目标语言代码，例如 zh。 */
     private val targetLang: String,
     /** 源语言代码（ko、ja…），空字符串 = 自动识别。只有 qwen3.5 支持指定。 */
@@ -94,7 +97,7 @@ class QwenLiveClient(
         lastError = null
         synchronized(emitted) { emitted.clear() }
         val myGen = ++generation
-        val url = HOSTS[regionIndex.coerceIn(HOSTS.indices)] + "/api-ws/v1/realtime?model=" + model
+        val url = wsBase(baseUrl) + "/api-ws/v1/realtime?model=" + model
         log("连接 #$myGen 开始（$url）")
         val request = Request.Builder()
             .url(url)
@@ -134,7 +137,8 @@ class QwenLiveClient(
                 )
                 // 证书不被信任：看看是谁签发的证书，判断是哪个网络或软件在拦截
                 if (TlsCheck.isCertError(t)) {
-                    log("证书诊断：${TlsCheck.describePeer(HOSTS[regionIndex.coerceIn(HOSTS.indices)].removePrefix("wss://"))}")
+                    val uri = java.net.URI(baseUrl)
+                    log("证书诊断：${TlsCheck.describePeer(uri.host.orEmpty(), if (uri.port > 0) uri.port else 443)}")
                 }
                 val reason = listOfNotNull(
                     body?.let { extractMessage(it) },
@@ -302,6 +306,9 @@ class QwenLiveClient(
                     log("出现无法重试的错误，停止：$text")
                     socket.close(1000, null)
                     listener.onFatal(friendlyError(-1, text))
+                } else if (code.startsWith(LIVESUB_PREFIX)) {
+                    // Livesub 服务器的提醒（例如剩余时长不多），message 本身就是给用户看的
+                    listener.onStatus(message)
                 } else {
                     listener.onStatus("服务器提示：$text")
                 }
@@ -452,7 +459,7 @@ class QwenLiveClient(
 
     private fun isFatal(code: Int, reason: String): Boolean {
         val r = reason.lowercase()
-        return TlsCheck.isCertError(reason) ||
+        return TlsCheck.isCertError(reason) || LIVESUB_FATAL.any { r.contains(it) } ||
             code == 400 || code == 401 || code == 403 || code == 404 ||
             r.contains("invalidapikey") || r.contains("invalid api") || r.contains("api key") ||
             r.contains("api-key") || r.contains("arrearage") || r.contains("accessdenied") ||
@@ -465,6 +472,9 @@ class QwenLiveClient(
         val r = reason.lowercase()
         return when {
             TlsCheck.isCertError(reason) -> TlsCheck.FRIENDLY
+            // Livesub 服务器的提示：“代码：说明”，只显示说明
+            r.contains(LIVESUB_PREFIX.lowercase()) ->
+                reason.substringAfter(LIVESUB_PREFIX).substringAfter("：").trim().ifEmpty { reason }
             r.contains("arrearage") ->
                 "阿里云账户欠费或免费额度已用完，请到百炼控制台查看。"
             code == 401 || r.contains("invalidapikey") || r.contains("invalid api") ||
@@ -511,10 +521,21 @@ class QwenLiveClient(
     }
 
     companion object {
-        private val HOSTS = arrayOf(
-            "wss://dashscope.aliyuncs.com",
-            "wss://dashscope-intl.aliyuncs.com",
+        /** Livesub 服务器的错误码都以它开头。 */
+        private const val LIVESUB_PREFIX = "Livesub"
+
+        /** Livesub 服务器的这些错误重连也没用：令牌不对、停用、过期、时长用完、别处开始了翻译、模型不提供。 */
+        private val LIVESUB_FATAL = listOf(
+            "livesubinvalidtoken", "livesubdisabled", "livesubexpired",
+            "livesubquotaexceeded", "livesubreplaced", "livesubmodelnotallowed",
         )
+
+        /** https://host → wss://host（http → ws）。 */
+        fun wsBase(baseUrl: String): String = when {
+            baseUrl.startsWith("https://") -> "wss://" + baseUrl.removePrefix("https://")
+            baseUrl.startsWith("http://") -> "ws://" + baseUrl.removePrefix("http://")
+            else -> baseUrl
+        }
         private const val SETUP_TIMEOUT_MS = 15_000L
         /** qwen3.8 和 qwen3.5 文档里的默认发音人。 */
         private const val VOICE = "Tina"

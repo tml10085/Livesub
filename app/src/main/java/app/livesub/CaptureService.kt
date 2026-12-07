@@ -139,11 +139,11 @@ class CaptureService : Service(), Translator.Listener {
             }
             translator = when {
                 geminiQwen -> GeminiHybridClient(
-                    prefs.apiKey, prefs.langCode, prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex,
+                    prefs.apiKey, prefs.langCode, prefs.qwenKey, prefs.qwenModel, prefs.qwenBaseUrl,
                     prefs.qwenLangCode, prefs.sourceLangCode, this
                 )
                 local -> HybridClient(
-                    prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
+                    prefs.qwenKey, prefs.qwenModel, prefs.qwenBaseUrl, prefs.qwenLangCode,
                     prefs.sourceLangCode, this, prefs.mtLangName
                 ) { l ->
                     val model = prefs.localModel

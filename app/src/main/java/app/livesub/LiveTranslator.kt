@@ -166,13 +166,15 @@ class LiveTranslator(
         private const val MAX_FAILURES = 5
 
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
-        private val HOSTS = arrayOf("https://dashscope.aliyuncs.com", "https://dashscope-intl.aliyuncs.com")
         private val SOURCE_NAMES = mapOf("ko" to "Korean", "ja" to "Japanese", "en" to "English", "zh" to "Chinese")
 
-        /** 用阿里的文字翻译接口。sourceLang 是语言代码，空 = 自动；targetLangName 是英文语言名。 */
+        /**
+         * 用阿里的文字翻译接口。baseUrl 是百炼或 Livesub 服务器的地址（https://…）；
+         * sourceLang 是语言代码，空 = 自动；targetLangName 是英文语言名。
+         */
         fun dashScope(
             apiKey: String,
-            regionIndex: Int,
+            baseUrl: String,
             sourceLang: String,
             targetLangName: String,
             onResult: (String) -> Unit,
@@ -181,7 +183,7 @@ class LiveTranslator(
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .callTimeout(5, TimeUnit.SECONDS)
                 .build()
-            val url = HOSTS[regionIndex.coerceIn(HOSTS.indices)] + "/compatible-mode/v1/chat/completions"
+            val url = baseUrl + "/compatible-mode/v1/chat/completions"
             val source = SOURCE_NAMES[sourceLang] ?: "auto"
             return LiveTranslator(onResult = onResult) { text ->
                 val body = JSONObject()

@@ -31,6 +31,18 @@ class Prefs(context: Context) {
         get() = sp.getInt("qwenRegion", 0).coerceIn(QWEN_REGION_LABELS.indices)
         set(value) = sp.edit().putInt("qwenRegion", value).apply()
 
+    /** Livesub 服务器地址（地域选“Livesub 服务器”时用），例如 https://livesub.example.com。 */
+    var relayUrl: String
+        get() = sp.getString("relayUrl", DEFAULT_RELAY_URL) ?: DEFAULT_RELAY_URL
+        set(value) = sp.edit().putString("relayUrl", value).apply()
+
+    val usesRelay: Boolean
+        get() = qwenRegionIndex == QWEN_REGION_RELAY
+
+    /** 通义千问连哪里（https://…，结尾不带 /）：百炼北京、新加坡，或 Livesub 服务器。 */
+    val qwenBaseUrl: String
+        get() = if (usesRelay) normalizeRelayUrl(relayUrl) else QWEN_HOSTS[qwenRegionIndex]
+
     var qwenModelIndex: Int
         get() = sp.getInt("qwenModel", 0).coerceIn(QWEN_MODELS.indices)
         set(value) = sp.edit().putInt("qwenModel", value).apply()
@@ -191,7 +203,19 @@ class Prefs(context: Context) {
         val SOURCE_LANG_LABELS = arrayOf("自动识别", "韩语", "日语", "英语", "中文")
         val SOURCE_LANG_CODES = arrayOf("", "ko", "ja", "en", "zh")
 
-        val QWEN_REGION_LABELS = arrayOf("中国大陆（北京）", "国际（新加坡）")
+        val QWEN_REGION_LABELS = arrayOf("中国大陆（北京）", "国际（新加坡）", "Livesub 服务器")
+        private val QWEN_HOSTS = arrayOf("https://dashscope.aliyuncs.com", "https://dashscope-intl.aliyuncs.com")
+        /** 地域选它时，不直连百炼，改连 Livesub 服务器（server/ 目录），Key 填账号令牌。 */
+        const val QWEN_REGION_RELAY = 2
+        /** 正式上线后填服务器地址，用户就不用自己填了。 */
+        const val DEFAULT_RELAY_URL = ""
+
+        /** 补上 https://、去掉结尾的 /。没写协议时默认 https。 */
+        fun normalizeRelayUrl(raw: String): String {
+            val url = raw.trim().trimEnd('/')
+            if (url.isEmpty()) return url
+            return if (url.startsWith("https://") || url.startsWith("http://")) url else "https://$url"
+        }
         val QWEN_MODEL_LABELS = arrayOf("Qwen3.8（最新）", "Qwen3.5")
         val QWEN_MODELS = arrayOf(
             "qwen3.8-livetranslate-flash-realtime",
