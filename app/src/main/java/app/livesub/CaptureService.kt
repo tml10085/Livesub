@@ -85,23 +85,27 @@ class CaptureService : Service(), Translator.Listener {
         val provider = prefs.provider
         val local = provider == Prefs.PROVIDER_QWEN_LOCAL
         val geminiQwen = provider == Prefs.PROVIDER_GEMINI_QWEN
+        val fullLocal = provider == Prefs.PROVIDER_LOCAL
         geminiOnly = provider == Prefs.PROVIDER_GEMINI
-        // 通义千问的原文和译文是一小句一小句成对到的：原文不自己按标点换行，跟着译文一起换
-        pairedLines = local || geminiQwen
+        // 通义千问和全本地的原文和译文是一段一段成对到的：原文不自己按标点换行，跟着译文一起换
+        pairedLines = local || geminiQwen || fullLocal
         source = LineBuffer(punctuationBreaks = !pairedLines)
         val sourceLabel = Prefs.SOURCE_LANG_LABELS[prefs.sourceLangIndex]
         LogStore.startSession(
             this, prefs.saveLogs, prefs.activeKeys,
             listOf(
                 when {
+                    fullLocal -> "服务：本地 · 识别：${LocalAsrModel.SENSEVOICE.name} · 翻译：${LocalAsrModel.TRANSLATION.name}" +
+                        "（都在手机上） · 源语言：$sourceLabel"
                     geminiQwen -> "服务：Gemini + 通义千问 · 正式译文：${prefs.qwenModel} · 蓝字：${GeminiLiveClient.MODEL}" +
                         " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
-                    local -> "服务：通义千问 + 本地原文 · 翻译：${prefs.qwenModel} · 正在说：${prefs.localModel.name}（手机本地） · 临时译文：${LiveTranslator.MODEL}" +
+                    local -> "服务：通义千问 · 翻译：${prefs.qwenModel} · 正在说：${prefs.localModel.name}（手机本地） · 临时译文：${LiveTranslator.MODEL}" +
                         " · 地域：${prefs.qwenRegionLabel} · 源语言：$sourceLabel"
                     else -> "服务：Gemini · 模型：${GeminiLiveClient.MODEL} · 视频语言提示：$sourceLabel"
                 },
                 "目标语言：${prefs.langLabel} (${
                     when {
+                        fullLocal -> LocalClient.target(prefs.langIndex).zhName
                         local || geminiQwen -> prefs.qwenLangCode
                         else -> prefs.langCode
                     }
@@ -133,11 +137,16 @@ class CaptureService : Service(), Translator.Listener {
                             "（小米：应用设置 → 权限管理 → 其他权限 → 显示悬浮窗）"
                     )
                 }
-                lastStatus = if (local || geminiQwen) "正在连接阿里云…" else "正在连接 Gemini…"
+                lastStatus = when {
+                    fullLocal -> "正在加载本地模型…"
+                    local || geminiQwen -> "正在连接阿里云…"
+                    else -> "正在连接 Gemini…"
+                }
                 it.setStatus(lastStatus)
                 overlayScreen = currentScreen()
             }
             translator = when {
+                fullLocal -> LocalClient(this, prefs.sourceLangCode, LocalClient.target(prefs.langIndex), this)
                 geminiQwen -> GeminiHybridClient(
                     prefs.apiKey, prefs.langCode, prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex,
                     prefs.qwenLangCode, prefs.sourceLangCode, this

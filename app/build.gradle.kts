@@ -16,6 +16,45 @@ android {
         targetSdk = 34
         versionCode = buildNumber
         versionName = "1.0.$buildNumber"
+
+        // 本地识别（sherpa-onnx）和本地翻译（llama.cpp）都只有 64 位 ARM 版本
+        ndk { abiFilters += "arm64-v8a" }
+
+        externalNativeBuild {
+            cmake {
+                arguments += listOf(
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    "-DBUILD_SHARED_LIBS=ON",
+                    "-DLLAMA_BUILD_COMMON=OFF",
+                    "-DLLAMA_BUILD_TESTS=OFF",
+                    "-DLLAMA_BUILD_EXAMPLES=OFF",
+                    "-DLLAMA_BUILD_TOOLS=OFF",
+                    "-DLLAMA_BUILD_SERVER=OFF",
+                    "-DLLAMA_CURL=OFF",
+                    "-DLLAMA_OPENSSL=OFF",
+                    // 为不同代的 ARM 处理器各编一个计算库，运行时挑手机支持的最快的那个
+                    "-DGGML_NATIVE=OFF",
+                    "-DGGML_BACKEND_DL=ON",
+                    "-DGGML_CPU_ALL_VARIANTS=ON",
+                    "-DGGML_LLAMAFILE=OFF",
+                    "-DGGML_CPU_KLEIDIAI=OFF",
+                )
+                // 本地构建可以指向已经下载好的 llama.cpp 源码，不用每次重新下载
+                System.getenv("LLAMA_CPP_DIR")?.let { arguments += "-DFETCHCONTENT_SOURCE_DIR_LLAMA_CPP=$it" }
+                cppFlags += "-O3"
+            }
+        }
+    }
+
+    ndkVersion = "28.2.13676358"
+
+    externalNativeBuild {
+        cmake { path("src/main/cpp/CMakeLists.txt") }
+    }
+
+    // 安装时把 .so 解压出来：llama.cpp 要在 nativeLibraryDir 里挑选适合这台手机的计算库
+    packaging {
+        jniLibs { useLegacyPackaging = true }
     }
 
     // 正式签名：密钥不放在仓库里。GitHub Actions 从加密的 Secrets 解出 keystore，

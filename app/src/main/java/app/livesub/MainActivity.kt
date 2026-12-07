@@ -33,6 +33,7 @@ import android.widget.Toast
 /**
  * 一个界面里有四页，同一时间只显示一页：
  * 首页（开始按钮、翻译方式、语言）和三个二级页面（翻译服务与 Key、字幕外观、权限与帮助）。
+ * 翻译方式分两条路线：本地（模型在首页直接下载，不用 Key）和云端 AI（三种服务，要 Key）。
  */
 class MainActivity : Activity() {
 
@@ -44,6 +45,13 @@ class MainActivity : Activity() {
     private lateinit var statusDetail: TextView
     private lateinit var summary: TextView
     private lateinit var toggleBtn: Button
+    private lateinit var routeLocal: View
+    private lateinit var routeCloud: View
+    private lateinit var localPanel: View
+    private lateinit var cloudPanel: View
+    private lateinit var fullLocalStatus: TextView
+    private lateinit var fullLocalAction: TextView
+    private lateinit var fullLocalDelete: TextView
     private lateinit var providerCards: List<View>
     private lateinit var sourceSpinner: Spinner
     private lateinit var langSpinner: Spinner
@@ -77,6 +85,8 @@ class MainActivity : Activity() {
     private lateinit var recordSwitch: Switch
 
     private var provider = Prefs.PROVIDER_GEMINI
+    /** 上一次选的云端服务：从本地切回云端时用它。 */
+    private var cloudProvider = Prefs.PROVIDER_GEMINI
     private var overlayCheckSkipped = false
 
     /** 字幕外观页里的字幕预览。 */
@@ -98,8 +108,15 @@ class MainActivity : Activity() {
         statusDetail = findViewById(R.id.statusDetail)
         summary = findViewById(R.id.summary)
         toggleBtn = findViewById(R.id.toggleBtn)
+        routeLocal = findViewById(R.id.routeLocal)
+        routeCloud = findViewById(R.id.routeCloud)
+        localPanel = findViewById(R.id.localPanel)
+        cloudPanel = findViewById(R.id.cloudPanel)
+        fullLocalStatus = findViewById(R.id.fullLocalStatus)
+        fullLocalAction = findViewById(R.id.fullLocalAction)
+        fullLocalDelete = findViewById(R.id.fullLocalDelete)
         providerCards = listOf(
-            findViewById(R.id.providerGemini), findViewById(R.id.providerLocal), findViewById(R.id.providerGeminiQwen),
+            findViewById(R.id.providerGemini), findViewById(R.id.providerGeminiQwen), findViewById(R.id.providerQwen),
         )
         sourceSpinner = findViewById(R.id.sourceLang)
         langSpinner = findViewById(R.id.targetLang)
@@ -139,6 +156,7 @@ class MainActivity : Activity() {
 
         val prefs = Prefs(this)
         provider = prefs.provider
+        cloudProvider = prefs.cloudProvider
         geminiKeyEdit.setText(prefs.apiKey)
         qwenKeyEdit.setText(prefs.qwenKey)
         regionSpinner.setSelection(prefs.qwenRegionIndex)
@@ -154,12 +172,31 @@ class MainActivity : Activity() {
         localModelSpinner.setSelection(prefs.localModelIndex)
 
         // ---- 首页 ----
+        routeLocal.setOnClickListener { selectProvider(Prefs.PROVIDER_LOCAL) }
+        routeCloud.setOnClickListener { selectProvider(cloudProvider) }
         providerCards.forEachIndexed { index, card ->
-            card.setOnClickListener {
-                provider = PROVIDER_OF_CARD[index]
-                applyProviderUi()
-                refreshHome()
-            }
+            card.setOnClickListener { selectProvider(PROVIDER_OF_CARD[index]) }
+        }
+        fullLocalAction.setOnClickListener {
+            if (ModelDownloader.running) ModelDownloader.cancel() else ModelDownloader.start(this, LocalAsrModel.FULL_LOCAL)
+            refreshFullLocal()
+        }
+        fullLocalDelete.setOnClickListener {
+            if (ModelDownloader.running) return@setOnClickListener
+            val bytes = LocalAsrModel.FULL_LOCAL.sumOf { it.downloadedBytes(this) }
+            AlertDialog.Builder(this)
+                .setTitle("删除本地模型？")
+                .setMessage(
+                    "会释放约 ${ModelDownloader.mb(bytes)} MB 空间（识别模型 SenseVoice 和翻译模型 Hy-MT3）。" +
+                        "之后要用本地翻译，或云端「通义千问」用 SenseVoice 识别原文，都需要重新下载。"
+                )
+                .setPositiveButton("删除") { _, _ ->
+                    LocalAsrModel.FULL_LOCAL.forEach { it.delete(this) }
+                    refreshLocalModel()
+                    refreshHome()
+                }
+                .setNegativeButton("取消", null)
+                .show()
         }
         toggleBtn.setOnClickListener {
             if (CaptureService.running) {
@@ -325,15 +362,87 @@ class MainActivity : Activity() {
 
     // ================= 首页 =================
 
+    private fun selectProvider(p: Int) {
+        provider = p
+        if (p != Prefs.PROVIDER_LOCAL) cloudProvider = p
+        applyProviderUi()
+        refreshHome()
+    }
+
     private fun applyProviderUi() {
+        val local = provider == Prefs.PROVIDER_LOCAL
+        routeLocal.isSelected = local
+        routeCloud.isSelected = !local
+        localPanel.visibility = if (local) View.VISIBLE else View.GONE
+        cloudPanel.visibility = if (local) View.GONE else View.VISIBLE
         providerCards.forEachIndexed { index, card -> card.isSelected = PROVIDER_OF_CARD[index] == provider }
         providerHint.setText(
             when (provider) {
+                Prefs.PROVIDER_LOCAL -> R.string.hint_full_local_lang
                 Prefs.PROVIDER_QWEN_LOCAL -> R.string.hint_local
                 Prefs.PROVIDER_GEMINI_QWEN -> R.string.hint_gemini_qwen
                 else -> R.string.hint_standard
             }
         )
+        // 本地路线不用 Key：首页不显示「翻译服务与 Key」入口
+        val keyVisibility = if (local) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.navService).visibility = keyVisibility
+        findViewById<View>(R.id.navServiceDivider).visibility = keyVisibility
+        refreshFullLocal()
+    }
+
+    /** 本地路线的模型（识别 + 翻译）都下好了。 */
+    private fun fullLocalReady() = LocalAsrModel.FULL_LOCAL.all { it.isReady(this) }
+
+    /** 刷新首页本地路线的下载状态和按钮。 */
+    private fun refreshFullLocal() {
+        val models = LocalAsrModel.FULL_LOCAL
+        val total = models.sumOf { it.totalBytes }
+        val done = models.sumOf { it.downloadedBytes(this) }
+        val ready = fullLocalReady()
+        val current = ModelDownloader.model
+        val ours = current != null && models.any { it === current }
+        val busyOther = ModelDownloader.running && !ours
+        val downloading = ModelDownloader.running && ours
+        val error = if (ours) ModelDownloader.error else null
+        val totalMb = ModelDownloader.mb(total)
+        fullLocalStatus.setTextColor(getColor(R.color.text_primary))
+        when {
+            busyOther -> {
+                fullLocalStatus.text = "另一个模型正在下载（${current?.name}），下完再下这个"
+                fullLocalAction.text = ""
+            }
+            ModelDownloader.verifying && ours -> {
+                fullLocalStatus.text = "正在核对文件…"
+                fullLocalAction.text = "暂停"
+            }
+            downloading -> {
+                fullLocalStatus.text =
+                    "下载中：${ModelDownloader.mb(done)} / $totalMb MB（${done * 100 / total}%）" +
+                        "\n请保持本页面打开，切到后台可能被系统暂停"
+                fullLocalAction.text = "暂停"
+            }
+            ready -> {
+                fullLocalStatus.text = "✓ 模型已下载（$totalMb MB），可以直接开始"
+                fullLocalAction.text = ""
+            }
+            error != null -> {
+                fullLocalStatus.text = "下载失败：$error"
+                fullLocalStatus.setTextColor(getColor(R.color.danger))
+                fullLocalAction.text = if (done > 0) "继续下载" else "重新下载"
+            }
+            done > 0 -> {
+                fullLocalStatus.text = "已暂停：${ModelDownloader.mb(done)} / $totalMb MB"
+                fullLocalAction.text = "继续下载"
+            }
+            else -> {
+                fullLocalStatus.text = "还没下载模型（约 $totalMb MB，请连 Wi-Fi）"
+                fullLocalAction.text = "下载"
+            }
+        }
+        fullLocalAction.visibility = if (fullLocalAction.text.isEmpty()) View.GONE else View.VISIBLE
+        fullLocalDelete.visibility =
+            if (!ModelDownloader.running && (ready || done > 0)) View.VISIBLE else View.GONE
     }
 
     /** 当前翻译方式还缺哪个 Key：null = 都填了。 */
@@ -346,9 +455,10 @@ class MainActivity : Activity() {
     /** 刷新首页上的摘要和三个入口右侧的状态。 */
     private fun refreshHome() {
         val service = when (provider) {
+            Prefs.PROVIDER_LOCAL -> "本地"
             Prefs.PROVIDER_QWEN_LOCAL -> "通义千问 " + Prefs.QWEN_MODEL_LABELS[
                 modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
-            ].substringBefore("（") + " + 本地原文"
+            ].substringBefore("（")
             Prefs.PROVIDER_GEMINI_QWEN -> "Gemini + 通义千问 " + Prefs.QWEN_MODEL_LABELS[
                 modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
             ].substringBefore("（")
@@ -372,6 +482,7 @@ class MainActivity : Activity() {
         navServiceValue.setTextColor(
             getColor(if (hasKey && !needModel) R.color.text_secondary else R.color.danger)
         )
+        refreshFullLocal()
 
         navAppearanceValue.text = listOf(
             "字号" + Prefs.SIZE_LABELS[sizeSpinner.selectedItemPosition.coerceIn(Prefs.SIZE_LABELS.indices)],
@@ -496,6 +607,7 @@ class MainActivity : Activity() {
     private fun savePrefs() {
         val prefs = Prefs(this)
         prefs.provider = provider
+        prefs.cloudProvider = cloudProvider
         prefs.apiKey = geminiKeyEdit.text.toString().trim()
         prefs.qwenKey = qwenKeyEdit.text.toString().trim()
         prefs.qwenRegionIndex = regionSpinner.selectedItemPosition
@@ -643,6 +755,16 @@ class MainActivity : Activity() {
             edit.requestFocus()
             return
         }
+        if (provider == Prefs.PROVIDER_LOCAL && !fullLocalReady()) {
+            if (!ModelDownloader.running) ModelDownloader.start(this, LocalAsrModel.FULL_LOCAL)
+            toast("本地模型还没下载完，已开始下载（约 1.3 GB，请连 Wi-Fi），下完再点开始")
+            refreshFullLocal()
+            return
+        }
+        if (provider == Prefs.PROVIDER_LOCAL && !LlamaNative.available) {
+            toast("这台手机不支持本地翻译（需要 64 位 ARM 处理器），请改用云端 AI")
+            return
+        }
         if (provider == Prefs.PROVIDER_QWEN_LOCAL && !selectedLocalModel().isReady(this)) {
             toast(if (ModelDownloader.running) "本地识别模型还在下载，请稍等" else "请先下载本地识别模型")
             showPage(PAGE_SERVICE)
@@ -759,9 +881,9 @@ class MainActivity : Activity() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
     companion object {
-        /** 首页翻译方式卡片从上到下对应的翻译方式。 */
+        /** 首页云端服务卡片从上到下对应的翻译方式。 */
         private val PROVIDER_OF_CARD = intArrayOf(
-            Prefs.PROVIDER_GEMINI, Prefs.PROVIDER_QWEN_LOCAL, Prefs.PROVIDER_GEMINI_QWEN,
+            Prefs.PROVIDER_GEMINI, Prefs.PROVIDER_GEMINI_QWEN, Prefs.PROVIDER_QWEN_LOCAL,
         )
         private const val PAGE_HOME = 0
         private const val PAGE_SERVICE = 1

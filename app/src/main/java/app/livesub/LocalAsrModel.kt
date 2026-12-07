@@ -11,7 +11,8 @@ import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
 /**
- * 本地原文识别用的模型。不放进安装包，第一次使用前在 App 里下载（模型都由 sherpa-onnx 作者导出）。
+ * 手机本地用的模型（识别，以及全本地模式的翻译 TRANSLATION）。不放进安装包，第一次使用前在 App 里下载。
+ * 识别模型都由 sherpa-onnx 作者导出：
  *
  * - SenseVoice Small（阿里开源，中日韩英粤，约 230 MB）：整段识别的模型，配合语音检测做“伪流式”。
  *   实测韩语比 Nemotron 准得多、抗噪声，也快得多。
@@ -129,6 +130,27 @@ class LocalAsrModel(
 
         /** 设置页里的顺序。只能往后加：设置里存的是下标。 */
         val ALL = listOf(SENSEVOICE, NEMOTRON, QWEN3)
+
+        /**
+         * 本地翻译模型：腾讯混元 Hy-MT3 1.8B 的“实时字幕”微调版 StreamRevise（Apache-2.0），4 位量化。
+         * 不是识别模型，借用同一套下载和核对。
+         */
+        val TRANSLATION = LocalAsrModel(
+            id = "hy-mt3-streamrevise",
+            name = "Hy-MT3 1.8B StreamRevise",
+            label = "Hy-MT3 StreamRevise",
+            dirName = "hy-mt3-1.8b-streamrevise-q4km",
+            downloadUrl = "https://huggingface.co/febilly/Hy-MT3-1.8B-StreamRevise-GGUF/resolve/main/",
+            files = listOf(
+                ModelFile(
+                    "Hy-MT3-1.8B-StreamRevise-Q4_K_M.gguf", 1_133_080_672L,
+                    "857a2c94c3026d19f4e207863182ccddc8cc5a8adabaee8ecca351b1a8947597",
+                ),
+            ),
+        )
+
+        /** 全本地模式要的两个模型：识别 + 翻译。 */
+        val FULL_LOCAL = listOf(SENSEVOICE, TRANSLATION)
     }
 }
 
@@ -164,17 +186,28 @@ object ModelDownloader {
             .build()
     }
 
-    fun start(context: Context, which: LocalAsrModel) {
-        if (running) return
-        val dir = which.dir(context.applicationContext)
-        model = which
+    fun start(context: Context, which: LocalAsrModel) = start(context, listOf(which))
+
+    /** 依次下载几个模型（已经下完的跳过）。 */
+    fun start(context: Context, models: List<LocalAsrModel>) {
+        if (running || models.isEmpty()) return
+        val app = context.applicationContext
+        model = models.first()
         running = true
         cancelled = false
         error = null
         notifyNow()
         Thread({
             try {
-                downloadAll(dir, which.downloadUrl, which.files)
+                // 先查一遍总共还要多少空间，免得下到一半才发现不够
+                checkSpace(models.first().dir(app), models.sumOf { it.totalBytes - it.downloadedBytes(app) })
+                for (m in models) {
+                    if (cancelled) break
+                    if (m.isReady(app)) continue
+                    model = m
+                    notifyNow()
+                    downloadAll(m.dir(app), m.downloadUrl, m.files)
+                }
             } catch (e: Exception) {
                 if (!cancelled) error = describe(e)
             } finally {
@@ -183,6 +216,17 @@ object ModelDownloader {
                 notifyNow()
             }
         }, "ModelDownload").start()
+    }
+
+    private fun checkSpace(dir: File, remaining: Long) {
+        var existing: File? = dir
+        while (existing != null && !existing.exists()) existing = existing.parentFile
+        val free = existing?.usableSpace ?: return
+        if (free < remaining + SPACE_MARGIN) {
+            throw IllegalStateException(
+                "手机存储空间不够：还需要约 ${mb(remaining + SPACE_MARGIN)} MB，现在只剩 ${mb(free)} MB"
+            )
+        }
     }
 
     fun cancel() {
@@ -202,12 +246,7 @@ object ModelDownloader {
     /** 下载 files 里还没下完的文件到 dir。出错抛异常；被取消时直接返回。 */
     internal fun downloadAll(dir: File, baseUrl: String, files: List<LocalAsrModel.ModelFile>) {
         dir.mkdirs()
-        val remaining = files.sumOf { it.size } - downloadedBytes(dir, files)
-        if (dir.usableSpace < remaining + SPACE_MARGIN) {
-            throw IllegalStateException(
-                "手机存储空间不够：还需要约 ${mb(remaining + SPACE_MARGIN)} MB，现在只剩 ${mb(dir.usableSpace)} MB"
-            )
-        }
+        checkSpace(dir, files.sumOf { it.size } - downloadedBytes(dir, files))
         for (spec in files) {
             if (cancelled) return
             val done = File(dir, spec.name)
@@ -233,19 +272,43 @@ object ModelDownloader {
         }
     }
 
-    /** 把 part 下到 spec.size 为止。网络出错时接着下；连续 MAX_STALLS 次一点进展都没有才放弃。 */
+    /**
+     * 同一个文件的几个下载地址。huggingface.co 在中国大陆连不上，备用国内常用的镜像 hf-mirror.com
+     * （内容和原站一样；下完都核对 SHA-256，镜像给的内容不对也会发现）。
+     */
+    internal fun mirrors(url: String): List<String> =
+        if (url.startsWith(HF)) listOf(url, HF_MIRROR + url.removePrefix(HF)) else listOf(url)
+
+    /** 上一次能下载的是第几个地址：下一个文件先从它开始试。 */
+    @Volatile private var preferredMirror = 0
+
+    /**
+     * 把 part 下到 spec.size 为止。网络出错时接着下；有备用地址时，连续两次没有进展就换一个地址；
+     * 连续 MAX_STALLS 次一点进展都没有才放弃。
+     */
     private fun fetch(url: String, spec: LocalAsrModel.ModelFile, part: File) {
+        val urls = mirrors(url)
+        var index = preferredMirror.coerceIn(urls.indices)
         var stalls = 0
         while (part.length() < spec.size && !cancelled) {
             val before = part.length()
             try {
-                fetchOnce(url, part)
+                fetchOnce(urls[index], part)
                 if (part.length() > spec.size) throw IllegalStateException("${spec.name} 比预期的大，可能已经更新")
                 if (part.length() < spec.size && part.length() == before) throw java.io.IOException("连接提前结束")
             } catch (e: java.io.IOException) {
                 if (cancelled) return
-                if (part.length() > before) stalls = 0 else stalls++
+                if (part.length() > before) {
+                    stalls = 0
+                    preferredMirror = index
+                } else {
+                    stalls++
+                }
                 if (stalls >= MAX_STALLS) throw e
+                if (urls.size > 1 && stalls % 2 == 0) {
+                    index = (index + 1) % urls.size
+                    LogStore.log("下载", "${spec.name}：换用 ${urls[index].substringAfter("://").substringBefore('/')} 下载")
+                }
                 try {
                     Thread.sleep(RETRY_DELAY_MS)
                 } catch (ie: InterruptedException) {
@@ -297,7 +360,8 @@ object ModelDownloader {
 
     private fun describe(e: Exception): String = when {
         TlsCheck.isCertError(e) -> "网络拦截了加密连接（eduroam 等校园网常见），请换个网络"
-        e is java.net.UnknownHostException -> "连不上 huggingface.co，请检查网络"
+        e is java.net.UnknownHostException || e is java.net.ConnectException ->
+            "连不上模型下载网站（huggingface.co 和国内镜像 hf-mirror.com 都试过了），请检查网络"
         e is java.net.SocketTimeoutException -> "网络超时，点“继续下载”接着下"
         else -> e.message ?: e.javaClass.simpleName
     }
@@ -317,6 +381,9 @@ object ModelDownloader {
 
     /** 下完后至少留出的空间，免得把手机塞满。 */
     private const val SPACE_MARGIN = 200L * 1024 * 1024
-    private const val MAX_STALLS = 5
+    /** 有备用地址时两个地址各试三次。 */
+    private const val MAX_STALLS = 6
+    private const val HF = "https://huggingface.co/"
+    private const val HF_MIRROR = "https://hf-mirror.com/"
     private const val RETRY_DELAY_MS = 2000L
 }

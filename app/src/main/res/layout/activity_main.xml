@@ -105,43 +105,137 @@
                     style="@style/CardTitle"
                     android:text="翻译方式" />
 
+                <!-- 两条路线：本地（不用 Key）和云端 AI（要 Key） -->
                 <LinearLayout
-                    android:id="@+id/providerGemini"
-                    style="@style/Choice">
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
 
-                    <TextView
-                        style="@style/ChoiceTitle"
-                        android:text="Google Gemini" />
+                    <LinearLayout
+                        android:id="@+id/routeLocal"
+                        style="@style/Choice"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="4dp">
 
-                    <TextView
-                        style="@style/Hint"
-                        android:text="逐词出字，延迟最低；句子可能偏碎" />
+                        <TextView
+                            style="@style/ChoiceTitle"
+                            android:text="📱 本地" />
+
+                        <TextView
+                            style="@style/Hint"
+                            android:text="免费 · 不用 Key" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/routeCloud"
+                        style="@style/Choice"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:layout_marginStart="4dp">
+
+                        <TextView
+                            style="@style/ChoiceTitle"
+                            android:text="☁️ 云端 AI" />
+
+                        <TextView
+                            style="@style/Hint"
+                            android:text="更准 · 要 API Key" />
+                    </LinearLayout>
                 </LinearLayout>
 
+                <!-- 本地：一个按钮下载全部模型 -->
                 <LinearLayout
-                    android:id="@+id/providerLocal"
-                    style="@style/Choice">
-
-                    <TextView
-                        style="@style/ChoiceTitle"
-                        android:text="阿里 通义千问 + 本地原文" />
+                    android:id="@+id/localPanel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="vertical">
 
                     <TextView
                         style="@style/Hint"
-                        android:text="原文在手机上识别，不联网、零延迟；需先下载模型（约 230 MB 起）" />
+                        android:text="@string/hint_full_local" />
+
+                    <TextView
+                        android:id="@+id/fullLocalStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/fullLocalAction"
+                            style="@style/TextButton"
+                            android:paddingEnd="16dp"
+                            android:text="下载" />
+
+                        <View
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
+
+                        <TextView
+                            android:id="@+id/fullLocalDelete"
+                            style="@style/TextButton"
+                            android:paddingStart="16dp"
+                            android:text="删除模型"
+                            android:textColor="@color/danger" />
+                    </LinearLayout>
                 </LinearLayout>
 
+                <!-- 云端：三种服务 -->
                 <LinearLayout
-                    android:id="@+id/providerGeminiQwen"
-                    style="@style/Choice">
+                    android:id="@+id/cloudPanel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="vertical">
 
-                    <TextView
-                        style="@style/ChoiceTitle"
-                        android:text="Gemini + 通义千问" />
+                    <LinearLayout
+                        android:id="@+id/providerGemini"
+                        style="@style/Choice">
 
-                    <TextView
-                        style="@style/Hint"
-                        android:text="Gemini 边说边出临时字幕，通义千问给准确整句；两个 Key 都要填" />
+                        <TextView
+                            style="@style/ChoiceTitle"
+                            android:text="Google Gemini" />
+
+                        <TextView
+                            style="@style/Hint"
+                            android:text="逐词出字，延迟最低；句子可能偏碎。要能访问 Google" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/providerGeminiQwen"
+                        style="@style/Choice">
+
+                        <TextView
+                            style="@style/ChoiceTitle"
+                            android:text="Gemini + 通义千问" />
+
+                        <TextView
+                            style="@style/Hint"
+                            android:text="Gemini 边说边出临时字幕，通义千问给准确整句；两个 Key 都要填，要能访问 Google" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/providerQwen"
+                        style="@style/Choice">
+
+                        <TextView
+                            style="@style/ChoiceTitle"
+                            android:text="通义千问（国内可用）" />
+
+                        <TextView
+                            style="@style/Hint"
+                            android:text="不用 Google，中国大陆直接能用；正在说的原文在手机上识别，需先下载识别模型（约 230 MB 起）" />
+                    </LinearLayout>
                 </LinearLayout>
 
             </LinearLayout>
@@ -207,7 +301,9 @@
                         android:src="@drawable/ic_chevron_right" />
                 </LinearLayout>
 
-                <View style="@style/Divider" />
+                <View
+                    android:id="@+id/navServiceDivider"
+                    style="@style/Divider" />
 
                 <LinearLayout
                     android:id="@+id/navAppearance"
@@ -444,7 +540,7 @@
 
                 <TextView
                     style="@style/CardTitle"
-                    android:text="本地原文识别模型" />
+                    android:text="「通义千问」的本地原文识别模型" />
 
                 <TextView
                     style="@style/Hint"

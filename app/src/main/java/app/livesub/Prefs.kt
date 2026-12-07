@@ -7,16 +7,25 @@ class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("livesub", Context.MODE_PRIVATE)
 
     /**
-     * 翻译方式：PROVIDER_GEMINI、PROVIDER_QWEN_LOCAL 或 PROVIDER_GEMINI_QWEN。
+     * 翻译方式：云端的 PROVIDER_GEMINI、PROVIDER_GEMINI_QWEN、PROVIDER_QWEN_LOCAL，或全本地的 PROVIDER_LOCAL。
      * 旧版本还有“通义千问”（1）和“通义千问 + 实时原文”（2），已删除；存的是它们时改用 Gemini + 通义千问。
+     * 没选过的：新装的默认全本地（不用 Key 就能用）；以前填过 Key 的老用户保持原来的默认 Gemini。
      */
     var provider: Int
-        get() = when (val p = sp.getInt("provider", PROVIDER_GEMINI)) {
-            PROVIDER_GEMINI, PROVIDER_QWEN_LOCAL, PROVIDER_GEMINI_QWEN -> p
+        get() = when (val p = sp.getInt("provider", -1)) {
+            PROVIDER_GEMINI, PROVIDER_QWEN_LOCAL, PROVIDER_GEMINI_QWEN, PROVIDER_LOCAL -> p
             REMOVED_QWEN, REMOVED_QWEN_SPLIT -> PROVIDER_GEMINI_QWEN
-            else -> PROVIDER_GEMINI
+            else -> if (apiKey.isBlank() && qwenKey.isBlank()) PROVIDER_LOCAL else PROVIDER_GEMINI
         }
         set(value) = sp.edit().putInt("provider", value).apply()
+
+    /** 上一次选的云端方式：在“本地”和“云端”之间切换时，切回云端用它。 */
+    var cloudProvider: Int
+        get() = when (val p = sp.getInt("cloudProvider", -1)) {
+            PROVIDER_GEMINI, PROVIDER_QWEN_LOCAL, PROVIDER_GEMINI_QWEN -> p
+            else -> if (provider == PROVIDER_LOCAL) PROVIDER_GEMINI else provider
+        }
+        set(value) = sp.edit().putInt("cloudProvider", value).apply()
 
     /** Gemini 的 Key（沿用旧版本的存储名）。 */
     var apiKey: String
@@ -179,14 +188,24 @@ class Prefs(context: Context) {
         const val PROVIDER_GEMINI = 0
         private const val REMOVED_QWEN = 1
         private const val REMOVED_QWEN_SPLIT = 2
-        /** 通义千问同传出正式译文 + 手机本地模型出蓝字。 */
+        /** 云端“通义千问”：通义千问同传出正式译文 + 手机本地模型出蓝字。不用谷歌，中国大陆可用。 */
         const val PROVIDER_QWEN_LOCAL = 3
         /** 混合模式：Gemini 出蓝字（正在说 + 临时译文），通义千问出正式原文和译文。两个 Key 都要。 */
         const val PROVIDER_GEMINI_QWEN = 4
+        /** 全本地：手机上识别（SenseVoice）+ 翻译（Hy-MT3 StreamRevise），不用 Key，不联网。 */
+        const val PROVIDER_LOCAL = 5
 
         fun usesQwenKey(provider: Int) = provider == PROVIDER_QWEN_LOCAL || provider == PROVIDER_GEMINI_QWEN
 
         fun usesGeminiKey(provider: Int) = provider == PROVIDER_GEMINI || provider == PROVIDER_GEMINI_QWEN
+
+        /** 服务商名字（日志、提示用）。 */
+        fun providerName(provider: Int) = when (provider) {
+            PROVIDER_LOCAL -> "本地"
+            PROVIDER_QWEN_LOCAL -> "通义千问"
+            PROVIDER_GEMINI_QWEN -> "Gemini + 通义千问"
+            else -> "Gemini"
+        }
 
         val SOURCE_LANG_LABELS = arrayOf("自动识别", "韩语", "日语", "英语", "中文")
         val SOURCE_LANG_CODES = arrayOf("", "ko", "ja", "en", "zh")
