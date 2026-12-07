@@ -3,6 +3,8 @@ name: Build APK
 on:
   push:
     branches: [main]
+    # 只改了服务器时不用重新出 APK
+    paths-ignore: ["server/**", ".github/workflows/server.yml", ".github/workflows/check.yml"]
   workflow_dispatch:
 
 permissions:

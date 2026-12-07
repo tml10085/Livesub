@@ -8,3 +8,7 @@ local.properties
 *.jks
 *.keystore
 .kotlin/
+*.db
+*.db-wal
+*.db-shm
+server/livesub-server*

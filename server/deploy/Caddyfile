@@ -1,0 +1,5 @@
+# Caddy 自动申请和续期 HTTPS 证书。把域名换成你自己的（要先完成 ICP 备案）。
+# 放到 /etc/caddy/Caddyfile
+livesub.example.com {
+	reverse_proxy 127.0.0.1:8080
+}

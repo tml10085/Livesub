@@ -1,0 +1,26 @@
+# systemd 服务：开机自动启动，崩溃自动重启。
+# 放到 /etc/systemd/system/livesub-server.service
+[Unit]
+Description=Livesub relay server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=livesub
+Group=livesub
+EnvironmentFile=/etc/livesub/server.env
+Environment=LIVESUB_DB=/var/lib/livesub/livesub.db
+WorkingDirectory=/var/lib/livesub
+ExecStart=/usr/local/bin/livesub-server serve
+Restart=always
+RestartSec=3
+# 关闭时给正在进行的翻译 15 秒记完用量
+TimeoutStopSec=15
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/livesub
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
