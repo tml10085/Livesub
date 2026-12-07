@@ -208,7 +208,7 @@
 
                         <TextView
                             style="@style/Hint"
-                            android:text="逐词出字，延迟最低；句子可能偏碎。要能访问 Google" />
+                            android:text="延迟最低 · 要能上 Google" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -221,7 +221,7 @@
 
                         <TextView
                             style="@style/Hint"
-                            android:text="Gemini 边说边出临时字幕，通义千问给准确整句；两个 Key 都要填，要能访问 Google" />
+                            android:text="边说边出、整句更准 · 要两个 Key" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -234,7 +234,7 @@
 
                         <TextView
                             style="@style/Hint"
-                            android:text="不用 Google，中国大陆直接能用；正在说的原文在手机上识别，需先下载识别模型（约 230 MB 起）" />
+                            android:text="不用 Google · 要下载识别模型" />
                     </LinearLayout>
                 </LinearLayout>
 
