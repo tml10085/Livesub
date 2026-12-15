@@ -64,10 +64,10 @@ class SenseVoiceAsrClient(
 
     private fun run() {
         if (!model.isReady(app)) {
-            fail("本地识别模型还没下载完")
+            fail(tr(R.string.err_asr_not_downloaded))
             return
         }
-        listener.onStatus("正在加载本地识别模型…")
+        listener.onStatus(tr(R.string.status_loading_asr))
         val permit = AsrModelGate.acquire({ running }, ::log) ?: return
         try {
             loadAndRun()
@@ -104,7 +104,7 @@ class SenseVoiceAsrClient(
         } catch (e: Throwable) {
             // 识别模型已经加载、语音检测模型加载失败时，识别模型也要释放（不然几百 MB 一直占着）
             rec?.release()
-            fail("本地识别模型加载失败：${e.message ?: e.javaClass.simpleName}")
+            fail(tr(R.string.err_asr_load, e.message ?: e.javaClass.simpleName))
             return
         }
         log(
@@ -112,11 +112,11 @@ class SenseVoiceAsrClient(
                 "加载用了 ${(SystemClock.elapsedRealtime() - loadStart) / 100 / 10.0} 秒"
         )
         queue.clear()
-        listener.onStatus("本地识别已就绪")
+        listener.onStatus(tr(R.string.status_asr_ready))
         try {
             loop(recognizer, vad)
         } catch (e: Throwable) {
-            if (running) fail("本地识别出错：${e.message ?: e.javaClass.simpleName}")
+            if (running) fail(tr(R.string.err_asr, e.message ?: e.javaClass.simpleName))
         } finally {
             vad.release()
             recognizer.release()

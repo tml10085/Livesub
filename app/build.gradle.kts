@@ -13,7 +13,7 @@ android {
     defaultConfig {
         applicationId = "app.livesub"
         minSdk = 29          // Android 10：系统声音捕获（AudioPlaybackCapture）的最低版本
-        targetSdk = 34
+        targetSdk = 35
         versionCode = buildNumber
         versionName = "1.0.$buildNumber"
 

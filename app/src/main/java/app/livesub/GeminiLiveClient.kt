@@ -100,7 +100,7 @@ class GeminiLiveClient(
                 val setup = setupMessage()
                 log("连接 #$myGen 已打开，发送设置：$setup")
                 webSocket.send(setup)
-                listener.onStatus("已连接，正在初始化…")
+                listener.onStatus(tr(R.string.status_connected_init))
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -216,11 +216,11 @@ class GeminiLiveClient(
             // 否则“初始化成功后马上被断开”会每半秒重连一次、永不停止
             connectedAt = SystemClock.elapsedRealtime()
             ready = true
-            listener.onStatus("● 正在聆听（自动识别语言）")
+            listener.onStatus(tr(R.string.status_listening_auto))
         }
         if (msg.has("goAway")) rotate()
         msg.optJSONObject("error")?.let {
-            listener.onStatus("服务器提示：" + it.optString("message"))
+            listener.onStatus(tr(R.string.status_server_note, it.optString("message")))
         }
     }
 
@@ -296,7 +296,7 @@ class GeminiLiveClient(
         if (!wasReady && useLangHint && looksLikeBadSetup(why)) {
             useLangHint = false
             log("设置被拒绝（$why），去掉语言提示重试")
-            listener.onStatus("换一种设置格式重试…")
+            listener.onStatus(tr(R.string.status_retry_setup))
             schedule(300) { connect() }
             return
         }
@@ -305,7 +305,7 @@ class GeminiLiveClient(
         if (!wasReady && useResumption && looksLikeBadSetup(why)) {
             useResumption = false
             log("设置被拒绝（$why），去掉会话续接设置重试")
-            listener.onStatus("换一种设置格式重试…")
+            listener.onStatus(tr(R.string.status_retry_setup))
             schedule(300) { connect() }
             return
         }
@@ -315,7 +315,7 @@ class GeminiLiveClient(
             triedOtherLayout = true
             setupLayout = 1 - setupLayout
             log("设置被拒绝（$why），换设置写法 $setupLayout 重试")
-            listener.onStatus("换一种设置格式重试…")
+            listener.onStatus(tr(R.string.status_retry_setup))
             schedule(300) { connect() }
             return
         }
@@ -337,7 +337,7 @@ class GeminiLiveClient(
         }
         // 发出去但服务器没回应的音频，重连后重发
         val requeued = backlog.requeueSent()
-        listener.onStatus("重新连接中…（$why）")
+        listener.onStatus(tr(R.string.status_reconnecting, why))
         val delay = if (failures <= 1) 500L else minOf(15_000L, 1000L shl failures)
         log(
             "断开（code=$code，$why），$delay 毫秒后重连，连续失败 $failures 次，" +
@@ -371,18 +371,18 @@ class GeminiLiveClient(
     private fun friendlyError(code: Int, reason: String): String {
         val r = reason.lowercase()
         return when {
-            TlsCheck.isCertError(reason) -> TlsCheck.FRIENDLY
+            TlsCheck.isCertError(reason) -> TlsCheck.friendly()
             code == 402 || isBilling(r) ->
-                "Gemini 账户的预付费余额已用完。请到 AI Studio 充值，或改用没有开通计费的项目的 API Key。"
+                tr(R.string.gemini_err_billing)
             code == 401 || r.contains("api key") || r.contains("api_key") ->
-                "API Key 无效，请检查是否粘贴完整。"
+                tr(R.string.gemini_err_key)
             code == 403 || r.contains("permission") ->
-                "这个 API Key 没有使用翻译模型的权限：$reason"
+                tr(R.string.gemini_err_perm, reason)
             code == 429 || r.contains("quota") || r.contains("resource_exhausted") || r.contains("resource exhausted") ->
-                "超出免费额度或请求过于频繁，请稍后再试。"
+                tr(R.string.gemini_err_quota)
             code == 404 || r.contains("not found") ->
-                "找不到翻译模型（可能已更名或下线）：$reason"
-            else -> "Gemini 连接失败：$reason"
+                tr(R.string.gemini_err_model, reason)
+            else -> tr(R.string.gemini_err_other, reason)
         }
     }
 

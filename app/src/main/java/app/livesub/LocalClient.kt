@@ -40,7 +40,7 @@ class LocalClient(
             if (stopped) return
             listener.onInput(original)
             // 翻译失败或超时也要出一行译文：否则上面的原文换到了新的一句，译文还停在上一句，两行对不上
-            listener.onOutput(translation.ifEmpty { NO_TRANSLATION })
+            listener.onOutput(translation.ifEmpty { tr(R.string.no_translation) })
             listener.onTurnComplete()
         }
 
@@ -57,7 +57,7 @@ class LocalClient(
     private val asr = createAsr(object : Translator.Listener {
         override fun onStatus(text: String) {
             LogStore.log("原文", "状态：$text")
-            if (text.contains("就绪")) {
+            if (text == tr(R.string.status_asr_ready)) {
                 asrReady = true
                 updateStatus()
             }
@@ -107,9 +107,9 @@ class LocalClient(
         listener.onStatus(
             when {
                 // 开头的圆点表示正常聆听：悬浮窗显示绿点并自动变淡（和云端模式一样）
-                asrReady && mtReady -> "● 正在聆听（本地识别和翻译）"
-                mtReady -> "正在加载本地识别模型…"
-                else -> "正在加载本地翻译模型…"
+                asrReady && mtReady -> tr(R.string.status_listening_local)
+                mtReady -> tr(R.string.status_loading_asr)
+                else -> tr(R.string.status_loading_mt)
             }
         )
     }
@@ -124,7 +124,7 @@ class LocalClient(
     }
 
     override fun start() {
-        listener.onStatus("正在加载本地模型…")
+        listener.onStatus(tr(R.string.status_loading_local))
         translator.start()
         asr.start()
     }
@@ -140,9 +140,6 @@ class LocalClient(
     }
 
     companion object {
-        /** 正式译文没翻出来（超时或出错）时显示的占位。 */
-        const val NO_TRANSLATION = "（没能翻译）"
-
         /** 目标语言（Prefs.langIndex 的顺序）：简体中文、繁體中文、English、Dansk。 */
         private val TARGETS = listOf(
             LocalTranslator.Target("中文", "Simplified Chinese", chinese = true),

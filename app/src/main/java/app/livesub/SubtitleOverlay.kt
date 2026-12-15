@@ -127,7 +127,7 @@ class SubtitleOverlay(
         translation.isVerticalScrollBarEnabled = false
         // 文字贴顶：紧跟在原文下面，字幕条比文字高时空白留在下方；装不下时由 scrollToEnd 滚到最后几行
         translation.gravity = Gravity.TOP or Gravity.START
-        translation.text = "等待有人说话…"
+        translation.text = tr(R.string.waiting_speech)
         // 占满剩余高度：手动调过高度后，字幕区跟着变大变小
         content.addView(translation, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 

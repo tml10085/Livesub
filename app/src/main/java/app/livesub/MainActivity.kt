@@ -20,6 +20,7 @@ import android.provider.Settings
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -144,6 +145,7 @@ class MainActivity : Activity() {
         recordSwitch = findViewById(R.id.recordAudio)
 
         limitContentWidth()
+        avoidSystemBars()
 
         langSpinner.adapter = adapter(Prefs.LANG_LABELS)
         sourceSpinner.adapter = adapter(Prefs.SOURCE_LANG_LABELS)
@@ -152,7 +154,7 @@ class MainActivity : Activity() {
         colorSpinner.adapter = adapter(Prefs.TEXT_COLOR_LABELS)
         regionSpinner.adapter = adapter(Prefs.QWEN_REGION_LABELS)
         modelSpinner.adapter = adapter(Prefs.QWEN_MODEL_LABELS)
-        localModelSpinner.adapter = adapter(LocalAsrModel.ALL.map { it.label }.toTypedArray())
+        localModelSpinner.adapter = adapter(LocalAsrModel.ALL.map { it.displayLabel }.toTypedArray())
 
         val prefs = Prefs(this)
         provider = prefs.provider
@@ -185,17 +187,14 @@ class MainActivity : Activity() {
             if (ModelDownloader.running) return@setOnClickListener
             val bytes = LocalAsrModel.FULL_LOCAL.sumOf { it.downloadedBytes(this) }
             AlertDialog.Builder(this)
-                .setTitle("删除本地模型？")
-                .setMessage(
-                    "会释放约 ${ModelDownloader.mb(bytes)} MB 空间（识别模型 SenseVoice 和翻译模型 Hy-MT3）。" +
-                        "之后要用本地翻译，或云端「通义千问」用 SenseVoice 识别原文，都需要重新下载。"
-                )
-                .setPositiveButton("删除") { _, _ ->
+                .setTitle(R.string.delete_local_title)
+                .setMessage(getString(R.string.delete_local_msg, ModelDownloader.mb(bytes)))
+                .setPositiveButton(R.string.delete) { _, _ ->
                     LocalAsrModel.FULL_LOCAL.forEach { it.delete(this) }
                     refreshLocalModel()
                     refreshHome()
                 }
-                .setNegativeButton("取消", null)
+                .setNegativeButton(R.string.cancel, null)
                 .show()
         }
         toggleBtn.setOnClickListener {
@@ -273,14 +272,14 @@ class MainActivity : Activity() {
             if (ModelDownloader.running) return@setOnClickListener
             val model = selectedLocalModel()
             AlertDialog.Builder(this)
-                .setTitle("删除 ${model.name}？")
-                .setMessage("会释放约 ${ModelDownloader.mb(model.totalBytes)} MB 空间。之后要用它需要重新下载。")
-                .setPositiveButton("删除") { _, _ ->
+                .setTitle(getString(R.string.delete_model_title, model.name))
+                .setMessage(getString(R.string.delete_model_msg, ModelDownloader.mb(model.totalBytes)))
+                .setPositiveButton(R.string.delete) { _, _ ->
                     model.delete(this)
                     refreshLocalModel()
                     refreshHome()
                 }
-                .setNegativeButton("取消", null)
+                .setNegativeButton(R.string.cancel, null)
                 .show()
         }
 
@@ -288,7 +287,7 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.resetOverlay).setOnClickListener {
             Prefs(this).resetOverlayGeometry()
             toast(
-                if (CaptureService.running) "已还原，下次开始翻译时生效" else "已还原字幕条大小和位置"
+                getString(if (CaptureService.running) R.string.reset_overlay_next else R.string.reset_overlay_done)
             )
         }
 
@@ -305,7 +304,7 @@ class MainActivity : Activity() {
             }
         }
         findViewById<View>(R.id.appSettingsBtn).setOnClickListener { openAppSettings() }
-        findViewById<TextView>(R.id.appSettingsBtnValue).text = "去设置"
+        findViewById<TextView>(R.id.appSettingsBtnValue).text = getString(R.string.go_to_settings)
         findViewById<View>(R.id.exportLog).setOnClickListener { exportLatestLog() }
         findViewById<View>(R.id.exportRecording).setOnClickListener { exportLatestRecording() }
 
@@ -353,6 +352,24 @@ class MainActivity : Activity() {
      * 大屏（折叠屏展开、平板、横屏）上内容最宽 560dp 并居中，两边留白，
      * 不让卡片和按钮被拉得很长。屏幕大小变化时界面会重建，这里会重新计算。
      */
+    /**
+     * 安卓 15 起（targetSdk 35）界面会画到状态栏、导航栏和刘海下面：给整个界面留出这些地方，
+     * 输入法弹出时也留出它的高度（不然底部的输入框会被挡住）。底色就是窗口背景，看起来和以前一样。
+     */
+    private fun avoidSystemBars() {
+        // 安卓 14 及以下系统自己会留出这些地方，再留一次就重复了
+        if (Build.VERSION.SDK_INT < 35) return
+        val root = findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime()
+            )
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+        root.requestApplyInsets()
+    }
+
     private fun limitContentWidth() {
         val density = resources.displayMetrics.density
         val screenDp = resources.configuration.screenWidthDp
@@ -423,35 +440,34 @@ class MainActivity : Activity() {
         fullLocalStatus.setTextColor(getColor(R.color.text_primary))
         when {
             busyOther -> {
-                fullLocalStatus.text = "另一个模型正在下载（${current?.name}），下完再下这个"
+                fullLocalStatus.text = getString(R.string.dl_busy_other, current?.name)
                 fullLocalAction.text = ""
             }
             ModelDownloader.verifying && ours -> {
-                fullLocalStatus.text = "正在核对文件…"
-                fullLocalAction.text = "暂停"
+                fullLocalStatus.text = getString(R.string.dl_verifying)
+                fullLocalAction.text = getString(R.string.pause)
             }
             downloading -> {
                 fullLocalStatus.text =
-                    "下载中：${ModelDownloader.mb(done)} / $totalMb MB（${done * 100 / total}%）" +
-                        "\n请保持本页面打开，切到后台可能被系统暂停"
-                fullLocalAction.text = "暂停"
+                    getString(R.string.dl_progress, ModelDownloader.mb(done), totalMb, (done * 100 / total).toInt())
+                fullLocalAction.text = getString(R.string.pause)
             }
             ready -> {
-                fullLocalStatus.text = "✓ 模型已下载（$totalMb MB），可以直接开始"
+                fullLocalStatus.text = getString(R.string.dl_full_ready, totalMb)
                 fullLocalAction.text = ""
             }
             error != null -> {
-                fullLocalStatus.text = "下载失败：$error"
+                fullLocalStatus.text = getString(R.string.dl_failed, error)
                 fullLocalStatus.setTextColor(getColor(R.color.danger))
-                fullLocalAction.text = if (done > 0) "继续下载" else "重新下载"
+                fullLocalAction.text = getString(if (done > 0) R.string.dl_resume else R.string.dl_retry)
             }
             done > 0 -> {
-                fullLocalStatus.text = "已暂停：${ModelDownloader.mb(done)} / $totalMb MB"
-                fullLocalAction.text = "继续下载"
+                fullLocalStatus.text = getString(R.string.dl_paused, ModelDownloader.mb(done), totalMb)
+                fullLocalAction.text = getString(R.string.dl_resume)
             }
             else -> {
-                fullLocalStatus.text = "还没下载模型（约 $totalMb MB，请连 Wi-Fi）"
-                fullLocalAction.text = "下载"
+                fullLocalStatus.text = getString(R.string.dl_full_none, totalMb)
+                fullLocalAction.text = getString(R.string.download)
             }
         }
         fullLocalAction.visibility = if (fullLocalAction.text.isEmpty()) View.GONE else View.VISIBLE
@@ -469,13 +485,13 @@ class MainActivity : Activity() {
     /** 刷新首页上的摘要和三个入口右侧的状态。 */
     private fun refreshHome() {
         val service = when (provider) {
-            Prefs.PROVIDER_LOCAL -> "本地"
-            Prefs.PROVIDER_QWEN_LOCAL -> "通义千问 " + Prefs.QWEN_MODEL_LABELS[
-                modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
-            ].substringBefore("（")
-            Prefs.PROVIDER_GEMINI_QWEN -> "Gemini + 通义千问 " + Prefs.QWEN_MODEL_LABELS[
-                modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_LABELS.indices)
-            ].substringBefore("（")
+            Prefs.PROVIDER_LOCAL -> getString(R.string.svc_local)
+            Prefs.PROVIDER_QWEN_LOCAL -> getString(R.string.svc_qwen) + " " + Prefs.QWEN_MODEL_NAMES[
+                modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_NAMES.indices)
+            ]
+            Prefs.PROVIDER_GEMINI_QWEN -> getString(R.string.svc_gemini_qwen) + " " + Prefs.QWEN_MODEL_NAMES[
+                modelSpinner.selectedItemPosition.coerceIn(Prefs.QWEN_MODEL_NAMES.indices)
+            ]
             else -> "Gemini"
         }
         val sourceIndex = sourceSpinner.selectedItemPosition.coerceIn(Prefs.SOURCE_LANG_LABELS.indices)
@@ -487,11 +503,11 @@ class MainActivity : Activity() {
         val hasKey = missingKey() == null
         val needModel = provider == Prefs.PROVIDER_QWEN_LOCAL && !selectedLocalModel().isReady(this)
         navServiceValue.text = when {
-            !hasKey && Prefs.usesGeminiKey(provider) && Prefs.usesQwenKey(provider) -> "两个 Key 都要填"
-            !hasKey -> "还没填 Key"
-            needModel && ModelDownloader.running -> "模型下载中"
-            needModel -> "还没下载本地模型"
-            else -> "Key 已填写"
+            !hasKey && Prefs.usesGeminiKey(provider) && Prefs.usesQwenKey(provider) -> getString(R.string.key_need_both)
+            !hasKey -> getString(R.string.key_missing)
+            needModel && ModelDownloader.running -> getString(R.string.model_downloading)
+            needModel -> getString(R.string.model_missing)
+            else -> getString(R.string.key_ok)
         }
         navServiceValue.setTextColor(
             getColor(if (hasKey && !needModel) R.color.text_secondary else R.color.danger)
@@ -499,12 +515,13 @@ class MainActivity : Activity() {
         refreshFullLocal()
 
         navAppearanceValue.text = listOf(
-            "字号" + Prefs.SIZE_LABELS[sizeSpinner.selectedItemPosition.coerceIn(Prefs.SIZE_LABELS.indices)],
+            getString(R.string.size_summary, Prefs.SIZE_LABELS[sizeSpinner.selectedItemPosition.coerceIn(Prefs.SIZE_LABELS.indices)]),
             Prefs.TEXT_COLOR_LABELS[colorSpinner.selectedItemPosition.coerceIn(Prefs.TEXT_COLOR_LABELS.indices)],
         ).joinToString(" · ")
 
         val missing = missingPermissions()
-        navHelpValue.text = if (missing.isEmpty()) "权限已就绪" else "未开启：" + missing.joinToString("、")
+        navHelpValue.text = if (missing.isEmpty()) getString(R.string.perm_ready)
+        else getString(R.string.perm_missing, missing.joinToString(getString(R.string.list_sep)))
         navHelpValue.setTextColor(getColor(if (missing.isEmpty()) R.color.text_secondary else R.color.danger))
     }
 
@@ -523,35 +540,35 @@ class MainActivity : Activity() {
         localModelStatus.setTextColor(getColor(R.color.text_primary))
         when {
             busyOther -> {
-                localModelStatus.text = "另一个模型正在下载（${ModelDownloader.model?.name}），下完再下这个"
+                localModelStatus.text = getString(R.string.dl_busy_other, ModelDownloader.model?.name)
                 localModelAction.text = ""
             }
             ModelDownloader.verifying -> {
-                localModelStatus.text = "正在核对文件…"
-                localModelAction.text = "暂停"
+                localModelStatus.text = getString(R.string.dl_verifying)
+                localModelAction.text = getString(R.string.pause)
             }
             downloading -> {
-                localModelStatus.text =
-                    "下载中：${ModelDownloader.mb(done)} / $total MB（${done * 100 / model.totalBytes}%）" +
-                        "\n请保持本页面打开，切到后台可能被系统暂停"
-                localModelAction.text = "暂停"
+                localModelStatus.text = getString(
+                    R.string.dl_progress, ModelDownloader.mb(done), total, (done * 100 / model.totalBytes).toInt()
+                )
+                localModelAction.text = getString(R.string.pause)
             }
             ready -> {
-                localModelStatus.text = "✓ 已下载（$total MB）"
+                localModelStatus.text = getString(R.string.dl_model_ready, total)
                 localModelAction.text = ""
             }
             error != null -> {
-                localModelStatus.text = "下载失败：$error"
+                localModelStatus.text = getString(R.string.dl_failed, error)
                 localModelStatus.setTextColor(getColor(R.color.danger))
-                localModelAction.text = if (done > 0) "继续下载" else "重新下载"
+                localModelAction.text = getString(if (done > 0) R.string.dl_resume else R.string.dl_retry)
             }
             done > 0 -> {
-                localModelStatus.text = "已暂停：${ModelDownloader.mb(done)} / $total MB"
-                localModelAction.text = "继续下载"
+                localModelStatus.text = getString(R.string.dl_paused, ModelDownloader.mb(done), total)
+                localModelAction.text = getString(R.string.dl_resume)
             }
             else -> {
-                localModelStatus.text = "未下载（约 $total MB）"
-                localModelAction.text = "下载"
+                localModelStatus.text = getString(R.string.dl_model_none, total)
+                localModelAction.text = getString(R.string.download)
             }
         }
         // 下载期间不让屏幕熄灭：熄屏后系统可能暂停下载
@@ -570,28 +587,28 @@ class MainActivity : Activity() {
         val err = CaptureService.lastError
         when {
             running -> {
-                statusPill.text = "● 运行中"
+                statusPill.text = getString(R.string.status_running)
                 statusPill.setTextColor(getColor(R.color.success))
                 statusPill.backgroundTintList = ColorStateList.valueOf(getColor(R.color.success_soft))
             }
             err != null -> {
-                statusPill.text = "● 已停止"
+                statusPill.text = getString(R.string.status_stopped)
                 statusPill.setTextColor(getColor(R.color.danger))
                 statusPill.backgroundTintList = ColorStateList.valueOf(getColor(R.color.danger_soft))
             }
             else -> {
-                statusPill.text = "未运行"
+                statusPill.text = getString(R.string.status_idle)
                 statusPill.setTextColor(getColor(R.color.text_secondary))
                 statusPill.backgroundTintList = ColorStateList.valueOf(getColor(R.color.field))
             }
         }
         if (!running && err != null) {
-            statusDetail.text = "上次错误：$err"
+            statusDetail.text = getString(R.string.last_error, err)
             statusDetail.visibility = View.VISIBLE
         } else {
             statusDetail.visibility = View.GONE
         }
-        toggleBtn.text = if (running) "停止翻译" else "开始翻译"
+        toggleBtn.text = getString(if (running) R.string.stop_translation else R.string.start_translation)
         toggleBtn.setBackgroundResource(
             if (running) R.drawable.bg_button_danger else R.drawable.bg_button_primary
         )
@@ -614,7 +631,7 @@ class MainActivity : Activity() {
                 InputType.TYPE_TEXT_VARIATION_PASSWORD
             }
             edit.setSelection(edit.text.length)
-            toggle.text = if (visible) "隐藏" else "显示"
+            toggle.text = getString(if (visible) R.string.hide else R.string.show)
         }
     }
 
@@ -686,8 +703,8 @@ class MainActivity : Activity() {
 
     /** 还没开启的权限的名字。通知不是必需的（只影响通知栏的“停止”按钮），不算在内。 */
     private fun missingPermissions(): List<String> = buildList {
-        if (!canShowOverlay()) add("悬浮窗")
-        if (!granted(Manifest.permission.RECORD_AUDIO)) add("录音")
+        if (!canShowOverlay()) add(getString(R.string.perm_overlay))
+        if (!granted(Manifest.permission.RECORD_AUDIO)) add(getString(R.string.perm_record))
     }
 
     private fun refreshPermissions() {
@@ -697,7 +714,7 @@ class MainActivity : Activity() {
     }
 
     private fun showPermission(view: TextView, ok: Boolean) {
-        view.text = if (ok) "✓ 已开启" else "去开启"
+        view.text = getString(if (ok) R.string.perm_granted else R.string.perm_grant)
         view.setTextColor(getColor(if (ok) R.color.success else R.color.accent))
     }
 
@@ -718,7 +735,7 @@ class MainActivity : Activity() {
         LogStore.flushBlocking()
         val file = LogStore.latestFile(this)
         if (file == null) {
-            toast("还没有日志：打开“保存运行日志”后开始翻译一次")
+            toast(getString(R.string.no_log))
             return
         }
         try {
@@ -728,31 +745,31 @@ class MainActivity : Activity() {
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Livesub")
             }
             val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw IllegalStateException("无法创建文件")
+                ?: throw IllegalStateException(getString(R.string.cannot_create_file))
             contentResolver.openOutputStream(uri).use { out ->
-                requireNotNull(out) { "无法写入文件" }
+                requireNotNull(out) { getString(R.string.cannot_write_file) }
                 file.inputStream().use { it.copyTo(out) }
             }
-            toast("已保存到：下载/Livesub/${file.name}")
+            toast(getString(R.string.saved_to, file.name))
             val share = Intent(Intent.ACTION_SEND)
                 .setType("text/plain")
                 .putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            startActivity(Intent.createChooser(share, "发送日志"))
+            startActivity(Intent.createChooser(share, getString(R.string.send_log)))
         } catch (e: Exception) {
-            toast("导出失败：${e.message}")
+            toast(getString(R.string.export_failed, e.message))
         }
     }
 
     /** 把最近一次测试录音复制到“下载/Livesub”，然后弹出分享菜单。 */
     private fun exportLatestRecording() {
         if (CaptureService.running) {
-            toast("请先停止翻译，录音结束后再导出")
+            toast(getString(R.string.stop_before_export))
             return
         }
         val file = WavRecorder.latest(this)
         if (file == null) {
-            toast("还没有测试录音：打开“保存测试录音”后开始翻译一次")
+            toast(getString(R.string.no_recording))
             return
         }
         try {
@@ -762,19 +779,19 @@ class MainActivity : Activity() {
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Livesub")
             }
             val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw IllegalStateException("无法创建文件")
+                ?: throw IllegalStateException(getString(R.string.cannot_create_file))
             contentResolver.openOutputStream(uri).use { out ->
-                requireNotNull(out) { "无法写入文件" }
+                requireNotNull(out) { getString(R.string.cannot_write_file) }
                 file.inputStream().use { it.copyTo(out) }
             }
-            toast("已保存到：下载/Livesub/${file.name}")
+            toast(getString(R.string.saved_to, file.name))
             val share = Intent(Intent.ACTION_SEND)
                 .setType("audio/wav")
                 .putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            startActivity(Intent.createChooser(share, "发送测试录音"))
+            startActivity(Intent.createChooser(share, getString(R.string.send_recording)))
         } catch (e: Exception) {
-            toast("导出失败：${e.message}")
+            toast(getString(R.string.export_failed, e.message))
         }
     }
 
@@ -784,39 +801,35 @@ class MainActivity : Activity() {
         savePrefs()
         missingKey()?.let { edit ->
             // 直接带到填 Key 的地方
-            toast(if (edit === qwenKeyEdit) "请先填写阿里云百炼的 API Key" else "请先填写 Gemini API Key")
+            toast(getString(if (edit === qwenKeyEdit) R.string.need_qwen_key else R.string.need_gemini_key))
             showPage(PAGE_SERVICE)
             edit.requestFocus()
             return
         }
         if (provider == Prefs.PROVIDER_LOCAL && !fullLocalReady()) {
             if (!ModelDownloader.running) ModelDownloader.start(this, LocalAsrModel.FULL_LOCAL)
-            toast("本地模型还没下载完，已开始下载（约 1.3 GB，请连 Wi-Fi），下完再点开始")
+            toast(getString(R.string.local_downloading_started))
             refreshFullLocal()
             return
         }
         if (provider == Prefs.PROVIDER_LOCAL && !LlamaNative.available) {
-            toast("这台手机不支持本地翻译（需要 64 位 ARM 处理器），请改用云端 AI")
+            toast(getString(R.string.local_unsupported))
             return
         }
         if (provider == Prefs.PROVIDER_QWEN_LOCAL && !selectedLocalModel().isReady(this)) {
-            toast(if (ModelDownloader.running) "本地识别模型还在下载，请稍等" else "请先下载本地识别模型")
+            toast(getString(if (ModelDownloader.running) R.string.asr_still_downloading else R.string.asr_download_first))
             showPage(PAGE_SERVICE)
             return
         }
         if (!canShowOverlay() && !overlayCheckSkipped) {
             AlertDialog.Builder(this)
-                .setTitle("悬浮窗权限")
-                .setMessage(
-                    "系统显示本 App 还没有“显示在其他应用的上层”权限。\n\n" +
-                        "如果你已经打开了开关，可能是系统还没刷新，点“仍然开始”即可；" +
-                        "真没打开的话，点“去设置”。"
-                )
-                .setPositiveButton("仍然开始") { _, _ ->
+                .setTitle(R.string.overlay_perm_title)
+                .setMessage(R.string.overlay_perm_msg)
+                .setPositiveButton(R.string.start_anyway) { _, _ ->
                     overlayCheckSkipped = true
                     onStartClicked()
                 }
-                .setNegativeButton("去设置") { _, _ -> openOverlaySettings() }
+                .setNegativeButton(R.string.go_to_settings) { _, _ -> openOverlaySettings() }
                 .show()
             return
         }
@@ -841,7 +854,7 @@ class MainActivity : Activity() {
                 if (granted(Manifest.permission.RECORD_AUDIO)) {
                     requestProjection()
                 } else {
-                    toast("需要“录音”权限才能捕获视频声音")
+                    toast(getString(R.string.need_record_perm))
                 }
             REQ_PERMISSION_ONLY ->
                 // 系统没弹框就直接拒绝了（之前选过“不再询问”）：带去应用设置
@@ -863,7 +876,7 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQ_PROJECTION) return
         if (resultCode != RESULT_OK || data == null) {
-            toast("已取消录屏授权")
+            toast(getString(R.string.projection_cancelled))
             return
         }
         CaptureService.lastError = null
@@ -871,7 +884,7 @@ class MainActivity : Activity() {
             .putExtra(CaptureService.EXTRA_RESULT_CODE, resultCode)
             .putExtra(CaptureService.EXTRA_DATA, data)
         startForegroundService(intent)
-        toast("已开始，切到视频 App 播放即可")
+        toast(getString(R.string.started_hint))
     }
 
     /**
@@ -908,7 +921,7 @@ class MainActivity : Activity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (e: Exception) {
-            toast("没有找到浏览器")
+            toast(getString(R.string.no_browser))
         }
     }
 

@@ -59,10 +59,10 @@ class LocalAsrClient(
 
     private fun run() {
         if (!MODEL.isReady(app)) {
-            fail("本地识别模型还没下载完")
+            fail(tr(R.string.err_asr_not_downloaded))
             return
         }
-        listener.onStatus("正在加载本地识别模型…")
+        listener.onStatus(tr(R.string.status_loading_asr))
         val permit = AsrModelGate.acquire({ running }, ::log) ?: return
         try {
             loadAndRun()
@@ -83,7 +83,7 @@ class LocalAsrClient(
         } catch (e: Throwable) {
             rec?.release()
             // 没有对应的 native 库（不是 64 位 ARM 手机）时是 UnsatisfiedLinkError，属于 Error
-            fail("本地识别模型加载失败：${e.message ?: e.javaClass.simpleName}")
+            fail(tr(R.string.err_asr_load, e.message ?: e.javaClass.simpleName))
             return
         }
         val language = sourceLang.ifEmpty { "auto" }
@@ -97,11 +97,11 @@ class LocalAsrClient(
                 "加载用了 ${(SystemClock.elapsedRealtime() - loadStart) / 100 / 10.0} 秒"
         )
         queue.clear() // 加载期间积下的声音已经过时了
-        listener.onStatus("本地识别已就绪")
+        listener.onStatus(tr(R.string.status_asr_ready))
         try {
             loop(recognizer, stream)
         } catch (e: Throwable) {
-            if (running) fail("本地识别出错：${e.message ?: e.javaClass.simpleName}")
+            if (running) fail(tr(R.string.err_asr, e.message ?: e.javaClass.simpleName))
         } finally {
             stream.release()
             recognizer.release()
