@@ -15,7 +15,7 @@
 
 ## 下载安装
 
-到本仓库的 [Releases](../../releases) 下载最新的 `Livesub-编号.apk`，在手机上打开安装即可。新版本可以直接覆盖安装，设置和已下载的模型都会保留。
+到本仓库的 [Releases](../../releases/latest) 下载最新正式版的 `Livesub-版本号.apk`，在手机上打开安装即可。标着“测试版”的 `build-编号` 是每次改动自动打的包，功能可能还没在真机上验证。新版本可以直接覆盖安装，设置和已下载的模型都会保留。
 
 要求：Android 10 及以上；本地识别和本地翻译只支持 64 位 ARM 手机（近几年的手机基本都是）。
 
@@ -93,7 +93,7 @@ gradle testDebugUnitTest      # 单元测试（不需要手机）
 - 设了 `LIVESUB_CCACHE=1` 且装了 ccache 时，用 ccache 缓存编译结果（GitHub Actions 就是这样做的，llama.cpp 没变时构建快很多）。
 - **界面文字**：英文在 `res/values/strings.xml`，中文在 `res/values-zh/strings.xml`，改一处记得两边都改。不持有 Context 的类用 `tr(R.string.x)` 取文字（`App.kt`）。
 - targetSdk 35：安卓 15 起界面画到系统栏下面，`MainActivity.avoidSystemBars` 留出系统栏和输入法的位置。
-- **发布**：每次推送到 `main`，GitHub Actions 编译签名版 APK，发布为 Release `build-编号`，版本号随之递增，可以直接覆盖安装。签名密钥不在仓库里，构建时从 Actions Secrets（`KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`）读取；没有这两项时只能编译不签名的版本。
+- **发布**：每次推送到 `main`，GitHub Actions 编译签名版 APK，发布为测试版 `build-编号`（预发布）。发正式版：先写好 `release-notes/版本号.md`，再在 Actions 里手动运行「Build APK」并填版本号（如 `1.0.0`），会发布为 `v版本号` 并标为最新版。versionCode 每次构建递增，各版本之间都能直接覆盖安装。签名密钥不在仓库里，构建时从 Actions Secrets（`KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`）读取；没有这两项时只能编译不签名的版本。
 
 ### 代码结构
 
