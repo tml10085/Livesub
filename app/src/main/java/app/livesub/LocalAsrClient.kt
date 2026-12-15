@@ -63,13 +63,25 @@ class LocalAsrClient(
             return
         }
         listener.onStatus("正在加载本地识别模型…")
+        val permit = AsrModelGate.acquire({ running }, ::log) ?: return
+        try {
+            loadAndRun()
+        } finally {
+            if (permit) AsrModelGate.release()
+        }
+    }
+
+    private fun loadAndRun() {
         val loadStart = SystemClock.elapsedRealtime()
+        var rec: OnlineRecognizer? = null
         val recognizer: OnlineRecognizer
         val stream: OnlineStream
         try {
             recognizer = OnlineRecognizer(config = recognizerConfig())
+            rec = recognizer
             stream = recognizer.createStream()
         } catch (e: Throwable) {
+            rec?.release()
             // 没有对应的 native 库（不是 64 位 ARM 手机）时是 UnsatisfiedLinkError，属于 Error
             fail("本地识别模型加载失败：${e.message ?: e.javaClass.simpleName}")
             return

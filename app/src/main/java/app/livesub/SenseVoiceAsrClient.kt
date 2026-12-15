@@ -68,12 +68,23 @@ class SenseVoiceAsrClient(
             return
         }
         listener.onStatus("正在加载本地识别模型…")
+        val permit = AsrModelGate.acquire({ running }, ::log) ?: return
+        try {
+            loadAndRun()
+        } finally {
+            if (permit) AsrModelGate.release()
+        }
+    }
+
+    private fun loadAndRun() {
         val loadStart = SystemClock.elapsedRealtime()
         val language = sourceLang.ifEmpty { "auto" }
+        var rec: OfflineRecognizer? = null
         val recognizer: OfflineRecognizer
         val vad: Vad
         try {
             recognizer = OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = modelConfig(language)))
+            rec = recognizer
             vad = Vad(
                 assetManager = app.assets,
                 config = VadModelConfig(
@@ -91,6 +102,8 @@ class SenseVoiceAsrClient(
                 ),
             )
         } catch (e: Throwable) {
+            // 识别模型已经加载、语音检测模型加载失败时，识别模型也要释放（不然几百 MB 一直占着）
+            rec?.release()
             fail("本地识别模型加载失败：${e.message ?: e.javaClass.simpleName}")
             return
         }
@@ -272,9 +285,10 @@ class SenseVoiceAsrClient(
         if (sourceLang == "ko") {
             // 视频是韩语：背景里的日语歌词、人声被认成的假名和汉字去掉
             text = KoreanText.dropHan(KoreanText.dropKana(text))
-            // SenseVoice 的韩语输出常多出空格，修正一下；Qwen3-ASR 的空格本来就是对的
-            if (!slow) text = KoreanText.fixSpacing(text)
         }
+        // SenseVoice 的韩语输出常多出空格，修正一下（选“自动识别”时也要修；不含韩文的文字原样不动）。
+        // Qwen3-ASR 的空格本来就是对的
+        if (!slow && (sourceLang == "ko" || sourceLang.isEmpty())) text = KoreanText.fixSpacing(text)
         return if (KoreanText.looksLikeNoise(text, seconds)) "" else text
     }
 

@@ -249,9 +249,8 @@ class GeminiLiveLine {
             if (o[i].isLetterOrDigit()) seen++
             i++
         }
-        // 覆盖到一个词的中间时，这个词剩下的部分也去掉
-        while (i < o.length && !o[i].isWhitespace()) i++
-        piece.original = o.substring(i).trimStart()
+        // 覆盖到一个词的中间时，这个词剩下的部分也去掉（中文、日文按字切，不跳）
+        piece.original = o.substring(LiveTail.skipRestOfWord(o, i))
 
         val t = piece.translation
         val total = letters(t)

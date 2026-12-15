@@ -15,7 +15,8 @@ import java.util.concurrent.TimeUnit
  *   尽量沿用已经显示的开头，字幕不乱跳。只翻最新的：算的时候原文又变了，中间的版本直接跳过。
  *
  * 手机算得太慢（临时译文一次要好几秒）时自动停掉临时译文，只出正式译文。
- * 单次翻译超过时限就中止，免得卡住后面的句子。
+ * 单次翻译超过时限就中止，免得卡住后面的句子。正式译文积压太多时丢掉最旧的，字幕不越拖越晚。
+ * 一段话说完时，正在算的这一段的临时译文马上中止（结果反正不显示了），让正式译文早点开始。
  */
 class LocalTranslator(
     private val engine: Engine,
@@ -33,8 +34,11 @@ class LocalTranslator(
 
         fun generate(prompt: String, maxTokens: Int): LlamaNative.Result
 
-        /** 任何线程都可以调用：让正在进行的 generate 尽快结束。 */
+        /** 任何线程都可以调用：让正在进行（或下一次）的 generate 尽快结束，直到 clearAbort。 */
         fun abort()
+
+        /** 翻译线程在每次 generate 之前调用：清掉之前的中止。 */
+        fun clearAbort() {}
 
         fun free()
 
@@ -62,6 +66,10 @@ class LocalTranslator(
     private var liveSegment = 0
     private var stopped = false
     private var thread: Thread? = null
+    /** 翻译线程正在算的是不是临时译文、哪一段的（-1 = 不是临时译文）。在 lock 里读写。 */
+    private var runningLiveSegment = -1
+    /** 正在算的临时译文是被主动中止的（不是太慢）：不算进“手机太慢”的统计。在 lock 里读写。 */
+    private var liveCancelled = false
 
     // 只在翻译线程上用
     /** 最近几段正式原文，给流式提示当上下文。 */
@@ -101,7 +109,11 @@ class LocalTranslator(
         if (t.isEmpty()) return
         synchronized(lock) {
             if (stopped) return
+            while (formalQueue.size >= MAX_FORMAL_BACKLOG) {
+                log("正式译文积压太多，丢掉最旧的一句：${LogStore.clip(formalQueue.removeFirst())}")
+            }
             formalQueue.addLast(t)
+            cancelLive()
             lock.notifyAll()
         }
     }
@@ -122,7 +134,15 @@ class LocalTranslator(
     fun endLive(segment: Int) {
         synchronized(lock) {
             if (liveSegment == segment) liveText = null
+            if (runningLiveSegment == segment) cancelLive()
         }
+    }
+
+    /** 中止正在算的临时译文（在 lock 里调用）。 */
+    private fun cancelLive() {
+        if (runningLiveSegment < 0 || liveCancelled) return
+        liveCancelled = true
+        engine.abort()
     }
 
     fun stop() {
@@ -134,11 +154,9 @@ class LocalTranslator(
         }
         engine.abort()
         watchdog.shutdownNow()
-        thread?.let {
-            it.interrupt()
-            // 等翻译线程把模型释放掉，免得紧接着开始的下一次翻译和它抢同一个模型
-            it.join(JOIN_MS)
-        }
+        // 不等翻译线程结束（stop 在主线程上调用，等的话界面会卡住）：它看到中止后自己释放模型。
+        // 紧接着开始的下一次翻译不会被它影响：模型同一时间只有一个，旧线程只释放它自己加载的那个（见 LlamaEngine）
+        thread?.interrupt()
         thread = null
     }
 
@@ -162,6 +180,10 @@ class LocalTranslator(
         callback.onReady()
         try {
             loop()
+        } catch (e: Throwable) {
+            // 内存不够（OutOfMemoryError）等：线程要结束了，告诉上层，别让界面一直显示“正在聆听”却不出译文
+            log("翻译线程出错：${e.javaClass.simpleName}: ${e.message}")
+            if (!isStopped()) callback.onFatal("本地翻译出错：${e.message ?: e.javaClass.simpleName}")
         } finally {
             engine.free()
         }
@@ -222,8 +244,15 @@ class LocalTranslator(
         // 本地识别每次整段重认，开头常被改掉（“만약 또 우리”→“많은 또 우리”）。开头变了还把上一版译文给模型，
         // 它会照着沿用旧的开头，错的半句一直挂着；所以只在原文开头没变、只是往后长时才带上一版译文。
         val previous = chainPrev?.takeIf { Prompts.sameStart(chainPrevSource, text) }
-        val r = call(Prompts.stream(target, text, context.toList(), previous), liveTimeoutMs) ?: return
+        val r = call(Prompts.stream(target, text, context.toList(), previous), liveTimeoutMs, segment)
+        val cancelled = synchronized(lock) { liveCancelled.also { liveCancelled = false } }
+        if (r == null) return
         if (r.aborted) {
+            if (cancelled) {
+                // 这一段说完了，正式译文要开始算：不是手机慢
+                chainLastText = ""
+                return
+            }
             log("临时译文超时（${r.totalMs / 1000.0} 秒），跳过")
             noteLiveTime(r.totalMs)
             return
@@ -239,8 +268,15 @@ class LocalTranslator(
         if (current) callback.onLive(segment, translation)
     }
 
-    /** 跑一次翻译；出错返回 null。 */
-    private fun call(prompt: String, limit: Long): LlamaNative.Result? {
+    /** 跑一次翻译；出错或已经停止返回 null。liveSegment：临时译文是哪一段的（正式译文为 -1）。 */
+    private fun call(prompt: String, limit: Long, liveSegment: Int = -1): LlamaNative.Result? {
+        // 清掉上一次的中止，并在同一个锁里记下现在算的是什么：之后来的中止（停止、这一段说完）一定落在这一次上
+        synchronized(lock) {
+            if (stopped) return null
+            engine.clearAbort()
+            runningLiveSegment = liveSegment
+            liveCancelled = false
+        }
         callLimit = limit
         val started = clock()
         callStarted = started
@@ -256,6 +292,7 @@ class LocalTranslator(
             null
         } finally {
             callStarted = 0L
+            synchronized(lock) { runningLiveSegment = -1 }
         }
     }
 
@@ -360,7 +397,8 @@ class LocalTranslator(
         private const val SLOW_LIVE_MS = 2_500L
         private const val SLOW_WINDOW = 7
         private const val STAT_INTERVAL_MS = 30_000L
-        private const val JOIN_MS = 2_000L
+        /** 正式译文最多积压几句：再多说明手机翻不过来，丢掉最旧的，免得字幕落后越来越多。 */
+        private const val MAX_FORMAL_BACKLOG = 3
         /** 引擎在读提示时被中止，报的错误（llama_jni.cpp 里的 "!中止"）。 */
         const val ABORTED = "中止"
 
@@ -369,7 +407,13 @@ class LocalTranslator(
     }
 }
 
-/** llama.cpp 引擎。同一时间只有一个模型：加载、翻译、释放都在 LlamaNative 上加锁。 */
+/**
+ * llama.cpp 引擎。native 那边同一时间只有一个模型（全局的）：加载、翻译、释放都在 LlamaNative 上加锁。
+ *
+ * 快速“停止→开始”时，上一次的翻译线程可能还没退出，新一次已经加载好了模型。
+ * 记下模型现在归谁（owner）：旧线程最后释放时，模型已经是新一次的了，就不动它，
+ * 否则新一次每句都会报“模型没有加载”。
+ */
 private class LlamaEngine(private val context: Context) : LocalTranslator.Engine {
     private val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
 
@@ -378,28 +422,50 @@ private class LlamaEngine(private val context: Context) : LocalTranslator.Engine
         val model = LocalAsrModel.TRANSLATION
         if (!model.isReady(context)) return "本地翻译模型还没下载完"
         return synchronized(LlamaNative) {
+            // 加载前 native 会先释放旧模型
+            owner = null
             LlamaNative.load(
                 context.applicationInfo.nativeLibraryDir,
                 model.file(context, model.files[0].name).absolutePath,
                 threads, N_CTX,
-            )
+            ).also { if (it.isEmpty()) owner = this }
         }
     }
 
     override fun generate(prompt: String, maxTokens: Int): LlamaNative.Result =
-        synchronized(LlamaNative) { LlamaNative.parse(LlamaNative.generate(prompt, maxTokens)) }
+        synchronized(LlamaNative) {
+            if (owner !== this) throw IllegalStateException("模型已经换给新的一次翻译")
+            LlamaNative.parse(LlamaNative.generate(prompt, maxTokens))
+        }
 
+    // 中止标志也是全局的：只动自己的模型，旧线程不要清掉或设上新一次的中止
     override fun abort() {
-        if (LlamaNative.available) LlamaNative.abort()
+        if (LlamaNative.available && owner === this) LlamaNative.abort()
+    }
+
+    override fun clearAbort() {
+        if (LlamaNative.available && owner === this) LlamaNative.clearAbort()
     }
 
     override fun free() {
-        if (LlamaNative.available) synchronized(LlamaNative) { LlamaNative.free() }
+        if (!LlamaNative.available) return
+        synchronized(LlamaNative) {
+            if (owner !== this) return
+            owner = null
+            LlamaNative.free()
+        }
     }
 
     override fun describe() = "${LocalAsrModel.TRANSLATION.name}，$threads 线程"
 
     companion object {
-        private const val N_CTX = 2048
+        /**
+         * 上下文长度（记号）。最长的提示（背景说明 + 3 句上文 + 上一版译文 + 12 秒的原文）约 400 个记号，
+         * 加上最多 160 个输出记号，1024 够用；比原来的 2048 少占一半 KV 缓存内存。
+         */
+        private const val N_CTX = 1024
+
+        /** 现在 native 里的模型是哪个 LlamaEngine 加载的。在 LlamaNative 锁里读写。 */
+        @Volatile private var owner: LlamaEngine? = null
     }
 }

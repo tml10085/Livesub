@@ -36,6 +36,16 @@ class GeminiLiveClient(
         .build()
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private val backlog = AudioBacklog()
+    /**
+     * 按网络能发出去的速度发音频（和通义千问那边一样）：连接里最多排约 2 秒，其余留在 backlog，
+     * 追不上太久就换连接。不这样的话网络慢时声音全堆进 OkHttp 的发送队列，字幕越来越晚，
+     * 心跳也排在声音后面发不出去，连接被判断已断开、重连后又重发一遍声音（字幕重复）。
+     */
+    private val uplink = AudioUplink(backlog, { chunk -> frame(chunk) }, ::log)
+    /** uplink 当前统计的是哪条连接（只在录音线程上访问）。 */
+    private var uplinkSocket: WebSocket? = null
+    /** 因为上传追不上主动断开的：重连不算失败。 */
+    @Volatile private var uplinkReconnect = false
 
     @Volatile private var ws: WebSocket? = null
     @Volatile private var ready = false
@@ -84,7 +94,7 @@ class GeminiLiveClient(
                 (if (resumingWith != null) "，续接之前的会话" else "") + "）"
         )
         val request = Request.Builder().url(WS_URL + apiKey).build()
-        ws = http.newWebSocket(request, object : WebSocketListener() {
+        ws = newSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (myGen != generation) return
                 val setup = setupMessage()
@@ -226,14 +236,20 @@ class GeminiLiveClient(
             rotate()
             return
         }
-        for (old in backlog.takePending()) send(socket, old)
-        send(socket, pcm.copyOf())
+        if (socket !== uplinkSocket) {
+            uplinkSocket = socket
+            uplink.reset(opus = false)
+        }
+        if (!uplink.send(socket, pcm)) {
+            // 这条连接发不动了：断开，onFailure 里重连（不算失败）
+            uplinkReconnect = true
+            socket.cancel()
+        }
     }
 
-    private fun send(socket: WebSocket, chunk: ByteArray) {
+    private fun frame(chunk: ByteArray): String {
         val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
-        socket.send("{\"realtimeInput\":{\"audio\":{\"data\":\"$b64\",\"mimeType\":\"audio/pcm;rate=16000\"}}}")
-        backlog.noteSent(chunk)
+        return "{\"realtimeInput\":{\"audio\":{\"data\":\"$b64\",\"mimeType\":\"audio/pcm;rate=16000\"}}}"
     }
 
     private fun log(message: String) {
@@ -305,7 +321,14 @@ class GeminiLiveClient(
         }
 
         val lived = if (connectedAt > 0) SystemClock.elapsedRealtime() - connectedAt else 0L
-        failures = if (lived > 30_000) 0 else failures + 1
+        // 因为网速慢主动换的连接不算失败：网络慢时应该一直重试，而不是报错停止
+        val slow = uplinkReconnect
+        uplinkReconnect = false
+        failures = when {
+            slow -> failures
+            lived > 30_000 -> 0
+            else -> failures + 1
+        }
         if (isFatal(code, why) || failures >= MAX_FAILURES) {
             stopped = true
             log("放弃重连（连续失败 $failures 次，code=$code，$why）")
@@ -370,6 +393,15 @@ class GeminiLiveClient(
             // 已经停止
         }
     }
+
+    /** 建连接。已经停止（OkHttp 的线程池已关闭）时会抛异常：不能让它从定时任务里漏出去把 App 弄崩溃。 */
+    private fun newSocket(request: Request, listener: WebSocketListener): WebSocket? =
+        try {
+            http.newWebSocket(request, listener)
+        } catch (e: Exception) {
+            log("无法建立连接：${e.javaClass.simpleName}: ${e.message}")
+            null
+        }
 
     override fun stop() {
         stopped = true

@@ -28,6 +28,7 @@ class LocalClient(
     @Volatile private var asrReady = false
     @Volatile private var mtReady = false
     @Volatile private var stopped = false
+    private var failed = false
 
     private val translator = LocalTranslator(engine, target, object : LocalTranslator.Callback {
         override fun onReady() {
@@ -38,7 +39,8 @@ class LocalClient(
         override fun onFormal(original: String, translation: String) {
             if (stopped) return
             listener.onInput(original)
-            if (translation.isNotEmpty()) listener.onOutput(translation)
+            // 翻译失败或超时也要出一行译文：否则上面的原文换到了新的一句，译文还停在上一句，两行对不上
+            listener.onOutput(translation.ifEmpty { NO_TRANSLATION })
             listener.onTurnComplete()
         }
 
@@ -104,7 +106,8 @@ class LocalClient(
         if (stopped) return
         listener.onStatus(
             when {
-                asrReady && mtReady -> "本地识别和翻译已就绪"
+                // 开头的圆点表示正常聆听：悬浮窗显示绿点并自动变淡（和云端模式一样）
+                asrReady && mtReady -> "● 正在聆听（本地识别和翻译）"
                 mtReady -> "正在加载本地识别模型…"
                 else -> "正在加载本地翻译模型…"
             }
@@ -112,7 +115,11 @@ class LocalClient(
     }
 
     private fun fail(message: String) {
-        if (stopped) return
+        // 识别和翻译可能同时出错：只报一次
+        synchronized(lock) {
+            if (stopped || failed) return
+            failed = true
+        }
         listener.onFatal(message)
     }
 
@@ -133,6 +140,9 @@ class LocalClient(
     }
 
     companion object {
+        /** 正式译文没翻出来（超时或出错）时显示的占位。 */
+        const val NO_TRANSLATION = "（没能翻译）"
+
         /** 目标语言（Prefs.langIndex 的顺序）：简体中文、繁體中文、English、Dansk。 */
         private val TARGETS = listOf(
             LocalTranslator.Target("中文", "Simplified Chinese", chinese = true),

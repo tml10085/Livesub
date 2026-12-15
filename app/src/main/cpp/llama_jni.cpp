@@ -122,9 +122,16 @@ Java_app_livesub_LlamaNative_backend(JNIEnv *env, jobject) {
     return env->NewStringUTF(r.c_str());
 }
 
-/** 让正在进行的 generate 尽快结束（任何线程都可以调用）。下一次 generate 开始时自动清除。 */
+/**
+ * 让正在进行（或马上要开始）的 generate 尽快结束（任何线程都可以调用）。
+ * 标志一直保留到翻译线程调用 clearAbort：generate 开始时不自动清除，
+ * 否则在“取出任务”和“进入 generate”之间来的中止会被清掉，整次翻译照样跑完。
+ */
 extern "C" JNIEXPORT void JNICALL
 Java_app_livesub_LlamaNative_abort(JNIEnv *, jobject) { g_abort = true; }
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_livesub_LlamaNative_clearAbort(JNIEnv *, jobject) { g_abort = false; }
 
 /**
  * 翻译一次。prompt 是已经套好对话格式的完整文本（含特殊记号）。
@@ -134,7 +141,7 @@ Java_app_livesub_LlamaNative_abort(JNIEnv *, jobject) { g_abort = true; }
 extern "C" JNIEXPORT jstring JNICALL
 Java_app_livesub_LlamaNative_generate(JNIEnv *env, jobject, jstring jprompt, jint maxTokens) {
     if (!g_ctx) return env->NewStringUTF("!模型没有加载");
-    g_abort = false;
+    if (g_abort) return env->NewStringUTF("!中止");
     std::string prompt = str(env, jprompt);
     int n = -llama_tokenize(g_vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()), nullptr, 0, false, true);
     if (n <= 0) return env->NewStringUTF("!提示为空");

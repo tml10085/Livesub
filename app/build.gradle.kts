@@ -95,8 +95,14 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    // 单元测试（app/src/test）只测不依赖手机的逻辑：用到的安卓接口返回默认值，不报错
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    testImplementation("junit:junit:4.13.2")
 }

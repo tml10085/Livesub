@@ -6,9 +6,9 @@ import android.os.SystemClock
 import java.io.BufferedWriter
 import java.io.File
 import java.io.FileWriter
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -24,8 +24,9 @@ object LogStore {
     private const val FLUSH_EVERY_MS = 1000L
 
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "log-writer").apply { isDaemon = true } }
-    private val timeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
-    private val nameFormat = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+    // DateTimeFormatter 可以多线程同时用（log 会在录音、识别、网络、主线程上同时调用；SimpleDateFormat 不行）
+    private val timeFormat = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
+    private val nameFormat = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
 
     @Volatile private var enabled = false
     @Volatile private var secrets: List<String> = emptyList()
@@ -55,7 +56,7 @@ object LogStore {
             dir.mkdirs()
             // 只保留最近的几个日志文件
             dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(MAX_FILES - 1)?.forEach { it.delete() }
-            val f = File(dir, "livesub-${nameFormat.format(Date())}.log")
+            val f = File(dir, "livesub-${nameFormat.format(LocalDateTime.now())}.log")
             file = f
             writer = BufferedWriter(FileWriter(f, true))
             written = 0
@@ -67,7 +68,7 @@ object LogStore {
 
     fun log(tag: String, message: String) {
         if (!enabled) return
-        val line = "${timeFormat.format(Date())} [$tag] ${redact(message)}"
+        val line = "${timeFormat.format(LocalTime.now())} [$tag] ${redact(message)}"
         io.execute { writeLine(line) }
     }
 
@@ -101,7 +102,9 @@ object LogStore {
         val w = writer ?: return
         if (truncated) return
         try {
-            if (written + line.length + 1 > MAX_BYTES) {
+            // 按实际写进文件的 UTF-8 字节数算（一个汉字、韩文字占 3 个字节）
+            val size = utf8Bytes(line) + 1
+            if (written + size > MAX_BYTES) {
                 w.write("…… 日志超过 ${MAX_BYTES / 1024 / 1024} MB，之后的内容不再记录\n")
                 w.flush()
                 truncated = true
@@ -109,7 +112,7 @@ object LogStore {
             }
             w.write(line)
             w.write("\n")
-            written += line.length + 1
+            written += size
             val now = SystemClock.uptimeMillis()
             if (now - lastFlush > FLUSH_EVERY_MS) {
                 w.flush()
@@ -118,6 +121,22 @@ object LogStore {
         } catch (e: Exception) {
             // 写日志失败不影响翻译
         }
+    }
+
+    private fun utf8Bytes(s: String): Int {
+        var n = 0
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            n += when {
+                c.code < 0x80 -> 1
+                c.code < 0x800 -> 2
+                Character.isHighSurrogate(c) && i + 1 < s.length -> { i++; 4 }
+                else -> 3
+            }
+            i++
+        }
+        return n
     }
 
     private fun closeWriter() {

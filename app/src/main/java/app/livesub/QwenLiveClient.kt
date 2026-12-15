@@ -103,7 +103,7 @@ class QwenLiveClient(
             .url(url)
             .header("Authorization", "Bearer $apiKey")
             .build()
-        ws = http.newWebSocket(request, object : WebSocketListener() {
+        ws = newSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (myGen != generation) return
                 log("连接 #$myGen 已打开，等待 session.created")
@@ -511,6 +511,15 @@ class QwenLiveClient(
             // 已经停止
         }
     }
+
+    /** 建连接。已经停止（OkHttp 的线程池已关闭）时会抛异常：不能让它从定时任务里漏出去把 App 弄崩溃。 */
+    private fun newSocket(request: Request, listener: WebSocketListener): WebSocket? =
+        try {
+            http.newWebSocket(request, listener)
+        } catch (e: Exception) {
+            log("无法建立连接：${e.javaClass.simpleName}: ${e.message}")
+            null
+        }
 
     override fun stop() {
         stopped = true

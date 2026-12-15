@@ -161,6 +161,47 @@ class LocalAsrModel(
  * - 每个文件下完后核对 SHA-256，不对就删掉重下。
  * 状态变化时在主线程调用 listener。
  */
+/**
+ * 本地识别模型同一时间只加载一份。
+ *
+ * 停止时识别线程常常正卡在一次识别里（native 调用，打断不了），要过一会儿才释放模型。
+ * 这时马上重新开始的话，新旧两份模型（几百 MB 到近 1 GB）会同时在内存里，内存小的手机会被系统杀掉。
+ * 新一次的识别线程先在这里等旧的释放（不在主线程上等，界面不卡）。
+ */
+object AsrModelGate {
+    private val permit = java.util.concurrent.Semaphore(1)
+
+    /**
+     * 等上一次的模型释放。返回 true：拿到了，用完要 release()；
+     * false：等太久，不再等（不用 release）；null：等的时候已经停止。
+     */
+    fun acquire(running: () -> Boolean, log: (String) -> Unit): Boolean? {
+        var waited = 0L
+        while (running()) {
+            try {
+                if (permit.tryAcquire(WAIT_STEP_MS, TimeUnit.MILLISECONDS)) {
+                    if (waited > 0) log("上一次的识别模型已释放（等了 ${waited / 1000.0} 秒）")
+                    return true
+                }
+            } catch (e: InterruptedException) {
+                return null
+            }
+            waited += WAIT_STEP_MS
+            if (waited == WAIT_STEP_MS) log("等上一次的识别模型释放…")
+            if (waited >= MAX_WAIT_MS) {
+                log("上一次的识别模型 ${MAX_WAIT_MS / 1000} 秒还没释放，不再等")
+                return false
+            }
+        }
+        return null
+    }
+
+    fun release() = permit.release()
+
+    private const val WAIT_STEP_MS = 500L
+    private const val MAX_WAIT_MS = 20_000L
+}
+
 object ModelDownloader {
     @Volatile var running = false
         private set
@@ -172,6 +213,8 @@ object ModelDownloader {
     @Volatile var error: String? = null
         private set
     @Volatile private var cancelled = false
+    /** 正在进行的下载请求：暂停时直接断开，不用等它超时（网络卡住时最长要等 30 秒）。 */
+    @Volatile private var call: okhttp3.Call? = null
 
     /** 界面监听进度；在主线程上调用。 */
     var listener: (() -> Unit)? = null
@@ -231,6 +274,7 @@ object ModelDownloader {
 
     fun cancel() {
         cancelled = true
+        call?.cancel()
     }
 
     fun downloadedBytes(dir: File, files: List<LocalAsrModel.ModelFile>): Long = files.sumOf { spec ->
@@ -324,11 +368,21 @@ object ModelDownloader {
             .url(url)
             .apply { if (offset > 0) header("Range", "bytes=$offset-") }
             .build()
-        client.newCall(request).execute().use { response ->
+        val c = client.newCall(request)
+        call = c
+        if (cancelled) c.cancel()
+        c.execute().use { response ->
             val append = when (response.code) {
                 206 -> true
                 200 -> false // 服务器不支持续传：从头下
                 in 500..599, 429 -> throw java.io.IOException("服务器暂时不可用（${response.code}）")
+                416 -> {
+                    // 续传的位置超出了文件（服务器上的文件变了）：从头下
+                    part.delete()
+                    throw java.io.IOException("续传位置不对，从头下载")
+                }
+                // 403 等：这个地址不让下（huggingface.co 对部分地区就这样），换备用地址试
+                in 400..499 -> throw java.io.IOException("服务器拒绝了下载（${response.code}）")
                 else -> throw IllegalStateException("服务器返回 ${response.code}")
             }
             val body = response.body ?: throw java.io.IOException("服务器没有返回内容")

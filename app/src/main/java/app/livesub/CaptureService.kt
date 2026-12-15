@@ -44,6 +44,11 @@ class CaptureService : Service(), Translator.Listener {
 
     /** 原文跟着译文一起换行（通义千问的几种方式）。 */
     private var pairedLines = false
+    /**
+     * 选了繁體中文、正式译文来自通义千问时：它的同传只能出简体（目标语言只有 zh），在手机上转成繁体，
+     * 和蓝字（本身就是繁体）统一。只在主线程上用。
+     */
+    private var toHant: android.icu.text.Transliterator? = null
     private var liveText = ""
     private var liveTranslation = ""
     private var liveDone = false
@@ -87,6 +92,16 @@ class CaptureService : Service(), Translator.Listener {
         val geminiQwen = provider == Prefs.PROVIDER_GEMINI_QWEN
         val fullLocal = provider == Prefs.PROVIDER_LOCAL
         geminiOnly = provider == Prefs.PROVIDER_GEMINI
+        toHant = if ((local || geminiQwen) && Prefs.LANG_CODES[prefs.langIndex.coerceIn(Prefs.LANG_CODES.indices)] == "zh-Hant") {
+            try {
+                android.icu.text.Transliterator.getInstance("Hans-Hant")
+            } catch (e: Exception) {
+                LogStore.log("字幕", "无法转换繁体：${e.message}")
+                null
+            }
+        } else {
+            null
+        }
         // 通义千问和全本地的原文和译文是一段一段成对到的：原文不自己按标点换行，跟着译文一起换
         pairedLines = local || geminiQwen || fullLocal
         source = LineBuffer(punctuationBreaks = !pairedLines)
@@ -348,6 +363,8 @@ class CaptureService : Service(), Translator.Listener {
         }
     }
 
+    private fun hant(text: String): String = toHant?.transliterate(text) ?: text
+
     override fun onOutput(text: String) {
         // 只用 Gemini 时：单独成段的语气词（“那个，”“嗯”）不显示，它们逐段直译出来只会让字幕更碎
         if (geminiOnly && Filler.matches(text)) {
@@ -361,7 +378,7 @@ class CaptureService : Service(), Translator.Listener {
                 clearLive.run()
             }
             val ended = translated.sentenceEnded
-            translated.add(text)
+            translated.add(hant(text))
             // 译文这一句结束了：原文也到此为止，下一句一起换行，两者始终是同一句
             if (pairedLines && !ended && translated.sentenceEnded) source.endSentence()
             overlay?.setTranslation(translated.previous, translated.currentText)
@@ -377,7 +394,7 @@ class CaptureService : Service(), Translator.Listener {
 
     override fun onOutputPreview(text: String) {
         main.post {
-            translated.setPreview(text)
+            translated.setPreview(hant(text))
             overlay?.setTranslation(translated.previous, translated.currentText)
         }
     }

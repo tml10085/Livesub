@@ -54,14 +54,33 @@ class LiveTail {
             if (text[i].isLetterOrDigit()) seen++
             i++
         }
-        // 覆盖到一个词的中间时，把这个词剩下的部分也去掉（它多半属于已经翻完的那半句）
-        while (i < text.length && !text[i].isWhitespace()) i++
-        return text.substring(i).trim()
+        return text.substring(skipRestOfWord(text, i)).trim()
     }
 
     private fun letters(s: String): Int = s.count { it.isLetterOrDigit() }
 
     companion object {
         private const val MAX_CARRY = 60
+
+        /**
+         * 对齐切在一个词的中间时，把这个词剩下的部分（和紧跟的标点）也跳过：它多半属于已经翻完的那半句。
+         * 只对用空格分词的文字（韩文、英文等）这样做；汉字、假名、泰文等不用空格分词，每个字本身就是边界，
+         * 一直跳到空格的话会把后半句整个吞掉。
+         */
+        fun skipRestOfWord(s: String, from: Int): Int {
+            var i = from
+            while (i < s.length && !s[i].isWhitespace() && !(s[i].isLetterOrDigit() && unspaced(s[i]))) i++
+            // 跳到下一个字之前：开头的标点、空格不要
+            while (i < s.length && !s[i].isLetterOrDigit()) i++
+            return i
+        }
+
+        private val UNSPACED = setOf(
+            Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA,
+            Character.UnicodeScript.THAI, Character.UnicodeScript.LAO, Character.UnicodeScript.KHMER,
+            Character.UnicodeScript.MYANMAR, Character.UnicodeScript.TIBETAN,
+        )
+
+        private fun unspaced(c: Char): Boolean = Character.UnicodeScript.of(c.code) in UNSPACED
     }
 }

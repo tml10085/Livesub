@@ -34,7 +34,7 @@ object KoreanText {
     /** 去掉韩语里多出来的空格。不含韩文的文字原样返回。 */
     fun fixSpacing(text: String): String {
         if (text.none { isHangul(it) }) return text
-        var words = text.trim().split(Regex(" +")).filter { it.isNotEmpty() }
+        var words = text.trim().split(SPACES).filter { it.isNotEmpty() }
         if (words.size < 2) return text.trim()
         // 1. 单独的音节（不是常见单字词）往右粘：从右往左处理，“척 하 려고”→“척하려고”
         val glued = ArrayList<String>()
@@ -63,7 +63,7 @@ object KoreanText {
 
     /** 去掉汉字和中日文标点（韩语直播的识别结果里出现这些，基本是把背景声误认成了中日文）。 */
     fun dropHan(text: String): String =
-        text.replace(Regex("[\\u4E00-\\u9FFF\\u3000-\\u303F]+"), "").replace(Regex(" {2,}"), " ").trim()
+        text.replace(HAN, "").replace(MULTI_SPACE, " ").trim()
 
     /**
      * 像不像唱歌、背景声被误认出来的零碎文字：一段声音很长，认出来的字却很少。
@@ -78,6 +78,11 @@ object KoreanText {
 
     /** 去掉日文假名（视频语言是韩语时，背景里的日语歌词、人声会被识别出来混进原文）。 */
     fun dropKana(text: String): String =
-        text.replace(Regex("[\\u4E00-\\u9FFF]*[\\u3040-\\u30FF\\u31F0-\\u31FF\\uFF66-\\uFF9F]+[\\u3000-\\u303F\\u4E00-\\u9FFF、。！？]*"), "")
-            .replace(Regex(" {2,}"), " ").trim()
+        text.replace(KANA, "").replace(MULTI_SPACE, " ").trim()
+
+    // 每 0.5 秒都要用：编译一次
+    private val SPACES = Regex(" +")
+    private val MULTI_SPACE = Regex(" {2,}")
+    private val HAN = Regex("[\\u4E00-\\u9FFF\\u3000-\\u303F]+")
+    private val KANA = Regex("[\\u4E00-\\u9FFF]*[\\u3040-\\u30FF\\u31F0-\\u31FF\\uFF66-\\uFF9F]+[\\u3000-\\u303F\\u4E00-\\u9FFF、。！？]*")
 }

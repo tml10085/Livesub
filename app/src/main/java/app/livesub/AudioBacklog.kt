@@ -169,15 +169,22 @@ class AudioUplink(
         // 连接里排的不到约 2 秒，就按顺序把积压的声音交出去。先发旧的腾出位置，再排新的，免得白白挤掉一块
         var queued = queue.toDouble()
         val high = bytesPerChunk * HIGH_CHUNKS
+        var closed = false
         fun flush() {
-            while (queued < high) {
+            while (queued < high && !closed) {
                 val chunk = backlog.pollPending() ?: break
-                queued += write(socket, chunk)
+                val n = write(socket, chunk)
+                if (n < 0) closed = true else queued += n
             }
         }
         flush()
         backlog.addPending(pcm)
         flush()
+        if (closed) {
+            // 连接已经关了（或发送队列满了）：发不出去的那块记在 sent 里，换连接后重发
+            log("上行：连接不再接受数据（排队 ${queue / 1024} KB），换一条新连接")
+            return false
+        }
 
         if (backlog.pendingCount() > 0) {
             if (behindSince == 0L) behindSince = now
@@ -193,11 +200,15 @@ class AudioUplink(
         return true
     }
 
-    /** 发一块，返回发出的字节数。 */
+    /** 发一块，返回发出的字节数；连接不再接受数据（已关闭或发送队列满）返回 -1。 */
     private fun write(socket: WebSocket, chunk: ByteArray): Int {
         val message = frame(chunk)
         if (message.isNotEmpty()) {
-            socket.send(message)
+            if (!socket.send(message)) {
+                // 没发出去也记进 sent：断线后 requeueSent 会把它放回去重发
+                backlog.noteSent(chunk)
+                return -1
+            }
             enqueued += message.length
             bytes += message.length
         }

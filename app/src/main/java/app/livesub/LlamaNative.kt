@@ -19,6 +19,7 @@ object LlamaNative {
     external fun load(libDir: String, path: String, threads: Int, nCtx: Int): String
     external fun backend(): String
     external fun abort()
+    external fun clearAbort()
     external fun generate(prompt: String, maxTokens: Int): String
     external fun free()
 
