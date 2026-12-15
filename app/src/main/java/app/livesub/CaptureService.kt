@@ -510,11 +510,17 @@ class CaptureService : Service(), Translator.Listener {
      */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        val old = overlay ?: return
+        if (overlay == null) return
         val screen = currentScreen()
         if (screen == overlayScreen) return
         LogStore.log("overlay", "屏幕变化 $overlayScreen → $screen，重建字幕条")
         overlayScreen = screen
+        rebuildOverlay()
+    }
+
+    /** 按现在保存的设置重新建一个字幕条，已经显示的内容原样放回去。在主线程上调用。 */
+    private fun rebuildOverlay() {
+        val old = overlay ?: return
         old.hide()
         val fresh = SubtitleOverlay(this, Prefs(this)) { stopAll() }
         try {
@@ -534,7 +540,13 @@ class CaptureService : Service(), Translator.Listener {
         overlay = fresh
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
     override fun onDestroy() {
+        if (instance === this) instance = null
         if (!stopping) {
             stopping = true
             stopResources()
@@ -556,5 +568,16 @@ class CaptureService : Service(), Translator.Listener {
 
         /** 主界面在前台时设置，服务开始/停止时在主线程回调，用来刷新按钮和状态。 */
         var stateListener: (() -> Unit)? = null
+
+        /** 正在运行的服务（主线程上读写）。 */
+        private var instance: CaptureService? = null
+
+        /** 字幕外观（字号、背景、颜色、显示原文）改了：正在翻译的话马上按新设置重建字幕条。在主线程上调用。 */
+        fun appearanceChanged() {
+            val s = instance ?: return
+            if (s.overlay == null) return
+            LogStore.log("overlay", "字幕外观改了，重建字幕条")
+            s.rebuildOverlay()
+        }
     }
 }

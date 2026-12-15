@@ -221,12 +221,26 @@ class MainActivity : Activity() {
 
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
-        for (s in listOf(langSpinner, sourceSpinner, modelSpinner, sizeSpinner, opacitySpinner, colorSpinner)) {
+        for (s in listOf(langSpinner, sourceSpinner, modelSpinner)) {
             s.onItemSelectedListener = onChange
+        }
+        // 字幕外观：正在翻译时马上用到悬浮字幕上
+        val onAppearance = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                refreshHome()
+                refreshPreview()
+                applyAppearance()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        for (s in listOf(sizeSpinner, opacitySpinner, colorSpinner)) {
+            s.onItemSelectedListener = onAppearance
         }
         originalSwitch.setOnCheckedChangeListener { _, _ ->
             refreshHome()
             refreshPreview()
+            applyAppearance()
         }
 
         // ---- 翻译服务与 Key ----
@@ -624,6 +638,26 @@ class MainActivity : Activity() {
     }
 
     // ================= 字幕外观 =================
+
+    /**
+     * 字幕外观改了：马上保存，正在翻译的话悬浮字幕立即换成新样子（不用停下重开）。
+     * 和保存的一样（比如界面刚打开、控件恢复成保存的值）就什么都不做，免得字幕条无故闪一下。
+     */
+    private fun applyAppearance() {
+        val prefs = Prefs(this)
+        val size = sizeSpinner.selectedItemPosition
+        val background = opacitySpinner.selectedItemPosition
+        val color = colorSpinner.selectedItemPosition
+        val original = originalSwitch.isChecked
+        if (size == prefs.sizeIndex && background == prefs.backgroundIndex &&
+            color == prefs.textColorIndex && original == prefs.showOriginal
+        ) return
+        prefs.sizeIndex = size
+        prefs.backgroundIndex = background
+        prefs.textColorIndex = color
+        prefs.showOriginal = original
+        CaptureService.appearanceChanged()
+    }
 
     /** 按当前选的字号、背景、颜色刷新字幕预览。 */
     private fun refreshPreview() {
