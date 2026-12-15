@@ -41,6 +41,16 @@ android {
                 )
                 // 本地构建可以指向已经下载好的 llama.cpp 源码，不用每次重新下载
                 System.getenv("LLAMA_CPP_DIR")?.let { arguments += "-DFETCHCONTENT_SOURCE_DIR_LLAMA_CPP=$it" }
+                // 设了 LIVESUB_CCACHE（GitHub Actions 里）且装了 ccache，就用它缓存编译结果：
+                // llama.cpp 没变时不用每次重编（整个编一遍要好几分钟）
+                val hasCcache = System.getenv("PATH").orEmpty().split(File.pathSeparator).any { File(it, "ccache").canExecute() }
+                if (System.getenv("LIVESUB_CCACHE") != null && hasCcache) {
+                    arguments += listOf(
+                        "-DCMAKE_C_COMPILER_LAUNCHER=ccache",
+                        "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+                        "-DGGML_CCACHE=OFF",
+                    )
+                }
                 cppFlags += "-O3"
             }
         }

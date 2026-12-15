@@ -1,5 +1,6 @@
 # 本地翻译用的 llama.cpp。源码在构建时按固定版本下载（不放进仓库）；
-# 本地构建可以设置环境变量 LLAMA_CPP_DIR 指向已有的源码，免得每次下载。
+# 本地用 Gradle 构建时可以设置环境变量 LLAMA_CPP_DIR 指向已有的源码，免得每次下载
+# （由 app/build.gradle.kts 传给 CMake；直接运行 cmake 时用 -DFETCHCONTENT_SOURCE_DIR_LLAMA_CPP=…）。
 cmake_minimum_required(VERSION 3.22)
 project("livesub-llama" C CXX)
 set(CMAKE_CXX_STANDARD 17)

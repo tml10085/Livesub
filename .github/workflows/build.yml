@@ -23,6 +23,21 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      # 本地翻译用的 llama.cpp 编一遍要好几分钟：用 ccache 把编译结果存进 Actions 缓存，
+      # llama.cpp 没变时直接用上次的结果。缓存不占 Artifacts 的存储额度（另有 10 GB，满了自动删最旧的）。
+      - name: Install ccache
+        run: sudo apt-get install -y ccache || (sudo apt-get update && sudo apt-get install -y ccache) || true
+
+      - name: Restore compile cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          # 每次存一份新的；恢复时取最近的一份
+          key: ccache-${{ hashFiles('app/src/main/cpp/CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ hashFiles('app/src/main/cpp/CMakeLists.txt') }}-
+            ccache-
+
       # 签名密钥存在仓库的 Actions Secrets 里（KEYSTORE_BASE64、KEYSTORE_PASSWORD），不进代码
       - name: Restore signing key
         env:
@@ -39,7 +54,17 @@ jobs:
         env:
           LIVESUB_KEYSTORE: ${{ runner.temp }}/livesub-release.jks
           LIVESUB_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: gradle assembleRelease --no-daemon --stacktrace
+          LIVESUB_CCACHE: "1"
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          # 按内容判断，不看路径和编译器文件的时间：每次都是新的机器、新装的 NDK，看时间的话永远对不上
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_NOHASHDIR: "true"
+          CCACHE_COMPILERCHECK: content
+          CCACHE_MAXSIZE: 1G
+        run: |
+          ccache -z || true
+          gradle assembleRelease --no-daemon --stacktrace
+          ccache -s || true
 
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk "Livesub-${{ github.run_number }}.apk"
@@ -59,3 +84,8 @@ jobs:
           body: 手机上点下面的 Livesub-${{ github.run_number }}.apk 下载安装。
           files: Livesub-*.apk
           make_latest: true
+
+      # 单元测试（只测不依赖手机的逻辑）：放在发布之后，失败也不影响出包，只在日志里看得到
+      - name: Unit tests
+        continue-on-error: true
+        run: gradle testDebugUnitTest --no-daemon
