@@ -29,7 +29,7 @@
             android:id="@+id/previewTranslation"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="今天天气真好啊。"
+            android:text="@string/preview_translation"
             android:textStyle="bold" />
     </LinearLayout>
 </FrameLayout>

@@ -17,10 +17,8 @@ import javax.net.ssl.X509TrustManager
  * 这种情况重试没用，要直接告诉用户。
  */
 object TlsCheck {
-    const val FRIENDLY =
-        "无法建立安全连接：收到的证书手机不认，通常是当前网络或手机上的软件拦截了加密连接" +
-            "（例如公共 Wi-Fi 还没登录、VPN / 加速器、广告拦截或代理软件的 HTTPS 过滤）。" +
-            "请先用浏览器打开任意网页确认网络已登录，或关闭这类软件、换成移动数据后再试。"
+    /** 给用户看的说明（按手机语言）。 */
+    fun friendly(): String = tr(R.string.tls_friendly)
 
     /** 断开原因像不像证书不被信任。 */
     fun isCertError(reason: String): Boolean {

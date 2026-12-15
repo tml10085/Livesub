@@ -168,7 +168,7 @@ class LocalTranslator(
             e.message ?: e.javaClass.simpleName
         }
         if (error.isNotEmpty()) {
-            if (!isStopped()) callback.onFatal("本地翻译模型加载失败：$error")
+            if (!isStopped()) callback.onFatal(tr(R.string.err_mt_load, error))
             engine.free()
             return
         }
@@ -183,7 +183,7 @@ class LocalTranslator(
         } catch (e: Throwable) {
             // 内存不够（OutOfMemoryError）等：线程要结束了，告诉上层，别让界面一直显示“正在聆听”却不出译文
             log("翻译线程出错：${e.javaClass.simpleName}: ${e.message}")
-            if (!isStopped()) callback.onFatal("本地翻译出错：${e.message ?: e.javaClass.simpleName}")
+            if (!isStopped()) callback.onFatal(tr(R.string.err_mt, e.message ?: e.javaClass.simpleName))
         } finally {
             engine.free()
         }
@@ -418,9 +418,9 @@ private class LlamaEngine(private val context: Context) : LocalTranslator.Engine
     private val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
 
     override fun load(): String {
-        if (!LlamaNative.available) return "这台手机不支持本地翻译（需要 64 位 ARM 处理器）"
+        if (!LlamaNative.available) return tr(R.string.err_mt_unsupported)
         val model = LocalAsrModel.TRANSLATION
-        if (!model.isReady(context)) return "本地翻译模型还没下载完"
+        if (!model.isReady(context)) return tr(R.string.err_mt_not_downloaded)
         return synchronized(LlamaNative) {
             // 加载前 native 会先释放旧模型
             owner = null

@@ -199,28 +199,30 @@ class Prefs(context: Context) {
 
         fun usesGeminiKey(provider: Int) = provider == PROVIDER_GEMINI || provider == PROVIDER_GEMINI_QWEN
 
-        /** 服务商名字（日志、提示用）。 */
-        fun providerName(provider: Int) = when (provider) {
-            PROVIDER_LOCAL -> "本地"
-            PROVIDER_QWEN_LOCAL -> "通义千问"
-            PROVIDER_GEMINI_QWEN -> "Gemini + 通义千问"
-            else -> "Gemini"
-        }
-
-        val SOURCE_LANG_LABELS = arrayOf("自动识别", "韩语", "日语", "英语", "中文")
+        // 界面上的名字按手机语言取（res/values 和 values-zh）
+        val SOURCE_LANG_LABELS
+            get() = arrayOf(
+                tr(R.string.src_auto), tr(R.string.lang_ko), tr(R.string.lang_ja), tr(R.string.lang_en), tr(R.string.lang_zh),
+            )
         val SOURCE_LANG_CODES = arrayOf("", "ko", "ja", "en", "zh")
 
-        val QWEN_REGION_LABELS = arrayOf("中国大陆（北京）", "国际（新加坡）")
-        val QWEN_MODEL_LABELS = arrayOf("Qwen3.8（最新）", "Qwen3.5")
+        val QWEN_REGION_LABELS get() = arrayOf(tr(R.string.region_beijing), tr(R.string.region_singapore))
+        val QWEN_MODEL_LABELS get() = arrayOf(tr(R.string.qwen38_label), "Qwen3.5")
+        val QWEN_MODEL_NAMES = arrayOf("Qwen3.8", "Qwen3.5")
         val QWEN_MODELS = arrayOf(
             "qwen3.8-livetranslate-flash-realtime",
             "qwen3.5-livetranslate-flash-realtime",
         )
 
-        val BACKGROUND_LABELS = arrayOf("透明", "浅", "中", "深")
+        val BACKGROUND_LABELS
+            get() = arrayOf(tr(R.string.bg_clear), tr(R.string.bg_light), tr(R.string.bg_medium), tr(R.string.bg_dark))
         val BACKGROUNDS = intArrayOf(0x00, 0x66, 0xB3, 0xE6)
 
-        val TEXT_COLOR_LABELS = arrayOf("白色", "黄色", "青色", "绿色", "粉色")
+        val TEXT_COLOR_LABELS
+            get() = arrayOf(
+                tr(R.string.color_white), tr(R.string.color_yellow), tr(R.string.color_cyan),
+                tr(R.string.color_green), tr(R.string.color_pink),
+            )
         val TEXT_COLORS = intArrayOf(
             0xFFFFFFFF.toInt(),
             0xFFFFE14D.toInt(),
@@ -236,7 +238,8 @@ class Prefs(context: Context) {
 
         private val LEGACY_OVERLAY_KEYS = listOf("overlayX", "overlayY", "overlayW", "overlayH")
 
-        val SIZE_LABELS = arrayOf("小", "中", "大", "特大")
+        val SIZE_LABELS
+            get() = arrayOf(tr(R.string.size_small), tr(R.string.size_medium), tr(R.string.size_large), tr(R.string.size_xlarge))
         val SIZES = floatArrayOf(15f, 18f, 22f, 26f)
     }
 }

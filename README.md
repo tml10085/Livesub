@@ -10,6 +10,7 @@
 - **原文 + 译文成对显示**，正在说的半句先用蓝字显示，说完后换成整句正式译文。
 - **目标语言**：简体中文、繁體中文、English、Dansk；视频语言自动识别（也可指定韩、日、英、中）。
 - **字幕外观可调**：字号、背景（可完全透明）、文字颜色、是否显示原文；翻译中修改立即生效。字幕条可拖动、可调大小，每块屏幕（旋转、折叠屏）各记一份位置。
+- **中英双语界面**：手机语言是中文时显示中文，其他语言显示英文（日志只写中文）。
 - **0 依赖的小 App**：平台原生界面，只用 OkHttp 一个库；APK 约 20 MB（大部分是语音识别和翻译引擎）。
 
 ## 下载安装
@@ -90,6 +91,8 @@ gradle testDebugUnitTest      # 单元测试（不需要手机）
 
 - 已经有 llama.cpp 源码时，设环境变量 `LLAMA_CPP_DIR` 指向它，免得每次下载。
 - 设了 `LIVESUB_CCACHE=1` 且装了 ccache 时，用 ccache 缓存编译结果（GitHub Actions 就是这样做的，llama.cpp 没变时构建快很多）。
+- **界面文字**：英文在 `res/values/strings.xml`，中文在 `res/values-zh/strings.xml`，改一处记得两边都改。不持有 Context 的类用 `tr(R.string.x)` 取文字（`App.kt`）。
+- targetSdk 35：安卓 15 起界面画到系统栏下面，`MainActivity.avoidSystemBars` 留出系统栏和输入法的位置。
 - **发布**：每次推送到 `main`，GitHub Actions 编译签名版 APK，发布为 Release `build-编号`，版本号随之递增，可以直接覆盖安装。签名密钥不在仓库里，构建时从 Actions Secrets（`KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`）读取；没有这两项时只能编译不签名的版本。
 
 ### 代码结构

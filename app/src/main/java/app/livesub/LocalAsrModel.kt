@@ -30,6 +30,14 @@ class LocalAsrModel(
     val downloadUrl: String,
     val files: List<ModelFile>,
 ) {
+    /** 设置页里显示的名字（按手机语言）。 */
+    val displayLabel: String
+        get() = when (id) {
+            "sensevoice" -> tr(R.string.label_sensevoice)
+            "qwen3-asr-0.6b" -> tr(R.string.label_qwen3)
+            else -> label
+        }
+
     /** sha256 用来在下完后核对内容：文件坏了的话识别引擎会直接崩溃，App 拦不住。 */
     class ModelFile(val name: String, val size: Long, val sha256: String)
 
@@ -267,7 +275,7 @@ object ModelDownloader {
         val free = existing?.usableSpace ?: return
         if (free < remaining + SPACE_MARGIN) {
             throw IllegalStateException(
-                "手机存储空间不够：还需要约 ${mb(remaining + SPACE_MARGIN)} MB，现在只剩 ${mb(free)} MB"
+                tr(R.string.dl_err_space, mb(remaining + SPACE_MARGIN), mb(free))
             )
         }
     }
@@ -309,9 +317,9 @@ object ModelDownloader {
                 verifying = false
                 if (ok) break
                 part.delete()
-                if (++badHashes >= 2) throw IllegalStateException("${spec.name} 下载下来的内容不对，请换个网络再试")
+                if (++badHashes >= 2) throw IllegalStateException(tr(R.string.dl_err_hash, spec.name))
             }
-            if (!part.renameTo(done)) throw IllegalStateException("无法保存 ${spec.name}")
+            if (!part.renameTo(done)) throw IllegalStateException(tr(R.string.dl_err_save, spec.name))
             notifyNow()
         }
     }
@@ -338,8 +346,8 @@ object ModelDownloader {
             val before = part.length()
             try {
                 fetchOnce(urls[index], part)
-                if (part.length() > spec.size) throw IllegalStateException("${spec.name} 比预期的大，可能已经更新")
-                if (part.length() < spec.size && part.length() == before) throw java.io.IOException("连接提前结束")
+                if (part.length() > spec.size) throw IllegalStateException(tr(R.string.dl_err_bigger, spec.name))
+                if (part.length() < spec.size && part.length() == before) throw java.io.IOException(tr(R.string.dl_err_ended))
             } catch (e: java.io.IOException) {
                 if (cancelled) return
                 if (part.length() > before) {
@@ -375,17 +383,17 @@ object ModelDownloader {
             val append = when (response.code) {
                 206 -> true
                 200 -> false // 服务器不支持续传：从头下
-                in 500..599, 429 -> throw java.io.IOException("服务器暂时不可用（${response.code}）")
+                in 500..599, 429 -> throw java.io.IOException(tr(R.string.dl_err_unavailable, response.code))
                 416 -> {
                     // 续传的位置超出了文件（服务器上的文件变了）：从头下
                     part.delete()
                     throw java.io.IOException("续传位置不对，从头下载")
                 }
                 // 403 等：这个地址不让下（huggingface.co 对部分地区就这样），换备用地址试
-                in 400..499 -> throw java.io.IOException("服务器拒绝了下载（${response.code}）")
-                else -> throw IllegalStateException("服务器返回 ${response.code}")
+                in 400..499 -> throw java.io.IOException(tr(R.string.dl_err_refused, response.code))
+                else -> throw IllegalStateException(tr(R.string.dl_err_code, response.code))
             }
-            val body = response.body ?: throw java.io.IOException("服务器没有返回内容")
+            val body = response.body ?: throw java.io.IOException(tr(R.string.dl_err_empty))
             FileOutputStream(part, append).use { out ->
                 val input = body.byteStream()
                 val buffer = ByteArray(64 * 1024)
@@ -413,10 +421,10 @@ object ModelDownloader {
     }
 
     private fun describe(e: Exception): String = when {
-        TlsCheck.isCertError(e) -> "网络拦截了加密连接（eduroam 等校园网常见），请换个网络"
+        TlsCheck.isCertError(e) -> tr(R.string.dl_err_tls)
         e is java.net.UnknownHostException || e is java.net.ConnectException ->
-            "连不上模型下载网站（huggingface.co 和国内镜像 hf-mirror.com 都试过了），请检查网络"
-        e is java.net.SocketTimeoutException -> "网络超时，点“继续下载”接着下"
+            tr(R.string.dl_err_unreachable)
+        e is java.net.SocketTimeoutException -> tr(R.string.dl_err_timeout)
         else -> e.message ?: e.javaClass.simpleName
     }
 

@@ -107,7 +107,7 @@ class QwenLiveClient(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (myGen != generation) return
                 log("连接 #$myGen 已打开，等待 session.created")
-                listener.onStatus("已连接，正在初始化…")
+                listener.onStatus(tr(R.string.status_connected_init))
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -248,7 +248,7 @@ class QwenLiveClient(
                 ready = true
                 retryingVoice = false
                 connectedAt = SystemClock.elapsedRealtime()
-                listener.onStatus("● 正在聆听（自动识别语言）")
+                listener.onStatus(tr(R.string.status_listening_auto))
             }
 
             // ---- 原文 ----
@@ -300,7 +300,7 @@ class QwenLiveClient(
                     retryingVoice = true
                     val update = sessionUpdate()
                     log("#$gen 发音人设置被拒（$text），换写法 $voiceLayout 重发：$update")
-                    listener.onStatus("换一种设置格式重试…")
+                    listener.onStatus(tr(R.string.status_retry_setup))
                     socket.send(update)
                 } else if (isFatal(-1, text)) {
                     synchronized(this) {
@@ -312,7 +312,7 @@ class QwenLiveClient(
                     socket.close(1000, null)
                     listener.onFatal(friendlyError(-1, text))
                 } else {
-                    listener.onStatus("服务器提示：$text")
+                    listener.onStatus(tr(R.string.status_server_note, text))
                 }
             }
         }
@@ -418,7 +418,7 @@ class QwenLiveClient(
             uplinkReconnect = false
             val requeued = audio.backlog.requeueSent()
             log("改上传格式后重连（$why），重发 ${requeued / 10.0} 秒音频")
-            listener.onStatus("换一种上传格式重连…")
+            listener.onStatus(tr(R.string.status_retry_upload))
             schedule(300) { connect() }
             return
         }
@@ -446,7 +446,7 @@ class QwenLiveClient(
         }
         // 发出去但服务器没回应的音频，重连后重发
         val requeued = audio.backlog.requeueSent()
-        listener.onStatus("重新连接中…（$why）")
+        listener.onStatus(tr(R.string.status_reconnecting, why))
         val delay = if (slow || failures <= 1) 300L else minOf(5_000L, 500L shl failures)
         log(
             "断开（code=$code，$why，连接存活 ${lived / 1000} 秒），$delay 毫秒后重连，" +
@@ -481,22 +481,22 @@ class QwenLiveClient(
     private fun friendlyError(code: Int, reason: String): String {
         val r = reason.lowercase()
         return when {
-            TlsCheck.isCertError(reason) -> TlsCheck.FRIENDLY
+            TlsCheck.isCertError(reason) -> TlsCheck.friendly()
             r.contains("arrearage") ->
-                "阿里云账户欠费或免费额度已用完，请到百炼控制台查看。"
+                tr(R.string.qwen_err_arrears)
             code == 401 || r.contains("invalidapikey") || r.contains("invalid api") ||
                 r.contains("api key") || r.contains("api-key") ->
-                "通义千问 API Key 无效，或与所选地域不符（北京和新加坡的 Key 不通用）。"
+                tr(R.string.qwen_err_key)
             code == 403 || r.contains("accessdenied") || r.contains("access denied") ->
-                "这个 Key 没有使用 $model 的权限（可能该地域不提供这个模型，可以换模型或地域试试）：$reason"
+                tr(R.string.qwen_err_perm, model, reason)
             code == 404 || r.contains("model_not_found") || r.contains("modelnotfound") ||
                 r.contains("model not found") || r.contains("not exist") ->
-                "所选地域找不到模型 $model，可以换另一个 Qwen 模型或地域试试：$reason"
+                tr(R.string.qwen_err_model, model, reason)
             code == 429 || r.contains("throttl") || r.contains("rate limit") ->
-                "请求过于频繁或超出限额，请稍后再试。"
+                tr(R.string.qwen_err_rate)
             r.contains("invalid_value") || r.contains("invalidparameter") ->
-                "服务器不接受当前设置（$model），可以换另一个 Qwen 模型试试：$reason"
-            else -> "通义千问连接失败：$reason"
+                tr(R.string.qwen_err_setup, model, reason)
+            else -> tr(R.string.qwen_err_other, reason)
         }
     }
 

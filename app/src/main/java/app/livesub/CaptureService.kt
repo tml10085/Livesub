@@ -82,7 +82,7 @@ class CaptureService : Service(), Translator.Listener {
             intent.getParcelableExtra<Intent>(EXTRA_DATA)
         }
         if (data == null) {
-            fail("没有获得录屏授权")
+            fail(tr(R.string.err_no_projection))
             return START_NOT_STICKY
         }
 
@@ -132,7 +132,7 @@ class CaptureService : Service(), Translator.Listener {
         try {
             val mpm = getSystemService(MediaProjectionManager::class.java)
             val proj = mpm.getMediaProjection(resultCode, data)
-                ?: throw IllegalStateException("无法获取录屏授权")
+                ?: throw IllegalStateException(tr(R.string.err_projection))
             proj.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() {
                     // 只响应当前这次的授权被系统收回
@@ -147,15 +147,12 @@ class CaptureService : Service(), Translator.Listener {
                 try {
                     it.show()
                 } catch (e: Exception) {
-                    throw IllegalStateException(
-                        "无法显示悬浮字幕，请在系统设置里允许本 App“显示在其他应用的上层”" +
-                            "（小米：应用设置 → 权限管理 → 其他权限 → 显示悬浮窗）"
-                    )
+                    throw IllegalStateException(tr(R.string.err_overlay))
                 }
                 lastStatus = when {
-                    fullLocal -> "正在加载本地模型…"
-                    local || geminiQwen -> "正在连接阿里云…"
-                    else -> "正在连接 Gemini…"
+                    fullLocal -> tr(R.string.status_loading_local)
+                    local || geminiQwen -> tr(R.string.status_connecting_ali)
+                    else -> tr(R.string.status_connecting_gemini)
                 }
                 it.setStatus(lastStatus)
                 overlayScreen = currentScreen()
@@ -185,7 +182,7 @@ class CaptureService : Service(), Translator.Listener {
             lastError = null
             notifyState()
         } catch (e: Exception) {
-            fail("启动失败：${e.message ?: e.javaClass.simpleName}")
+            fail(tr(R.string.err_start, e.message ?: e.javaClass.simpleName))
         }
         return START_NOT_STICKY
     }
@@ -193,7 +190,7 @@ class CaptureService : Service(), Translator.Listener {
     private fun startInForeground() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Livesub 字幕", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL_ID, tr(R.string.channel_name), NotificationManager.IMPORTANCE_LOW)
         )
         val stopIntent = PendingIntent.getService(
             this, 0,
@@ -206,14 +203,14 @@ class CaptureService : Service(), Translator.Listener {
         )
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Livesub 正在翻译")
-            .setContentText("点“停止”结束翻译")
+            .setContentTitle(tr(R.string.notif_title))
+            .setContentText(tr(R.string.notif_text))
             .setContentIntent(openIntent)
             .setOngoing(true)
             .addAction(
                 Notification.Action.Builder(
                     Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
-                    "停止", stopIntent
+                    tr(R.string.stop), stopIntent
                 ).build()
             )
             .build()
@@ -267,7 +264,7 @@ class CaptureService : Service(), Translator.Listener {
                 // 换下一个采样率再试
             }
         }
-        val audio = chosen ?: throw IllegalStateException("无法捕获系统声音")
+        val audio = chosen ?: throw IllegalStateException(tr(R.string.err_capture))
         LogStore.log("audio", "开始捕获系统声音，采样率 $rate Hz")
         record = audio
         capturing = true
@@ -286,7 +283,7 @@ class CaptureService : Service(), Translator.Listener {
         try {
             audio.startRecording()
         } catch (e: Exception) {
-            main.post { fail("录音启动失败：${e.message}") }
+            main.post { fail(tr(R.string.err_record_start, e.message)) }
             return
         }
         // 每 10 秒记录一次声音电平：全是 0 说明没抓到声音（例如视频 App 禁止录音）
@@ -298,7 +295,7 @@ class CaptureService : Service(), Translator.Listener {
             while (offset < inChunk && capturing) {
                 val n = audio.read(input, offset, inChunk - offset)
                 if (n < 0) {
-                    if (capturing) main.post { fail("读取声音失败（错误码 $n）") }
+                    if (capturing) main.post { fail(tr(R.string.err_read_audio, n)) }
                     capturing = false
                     break
                 }
@@ -527,7 +524,7 @@ class CaptureService : Service(), Translator.Listener {
             fresh.show()
         } catch (e: Exception) {
             LogStore.log("overlay", "重建字幕条失败：${e.message}")
-            fail("无法显示悬浮字幕：${e.message}")
+            fail(tr(R.string.err_overlay_show, e.message))
             return
         }
         fresh.setStatus(lastStatus)
