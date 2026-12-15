@@ -99,3 +99,7 @@
 - 识别模型 [SenseVoice Small](https://github.com/FunAudioLLM/SenseVoice)（FunASR 模型许可），使用 sherpa-onnx 作者导出的 [int8 版本](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17)。不随 App 分发，由用户在 App 内下载。
 - 识别模型 [Qwen3-ASR 0.6B](https://github.com/QwenLM/Qwen3-ASR)（Apache-2.0），使用 sherpa-onnx 作者导出的 [int8 版本](https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25)。不随 App 分发，由用户在 App 内下载。
 - 识别模型 [NVIDIA Nemotron 3.5 ASR Streaming 0.6B](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)（OpenMDW-1.1），使用 sherpa-onnx 作者导出的 [int8 版本](https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-320ms-int8-2026-06-11)。不随 App 分发，由用户在 App 内下载。
+
+## 许可
+
+Livesub 自己的代码按 [GNU GPL v3](LICENSE)（GPL-3.0-only）发布：可以自由使用、修改和再分发，但分发修改后的版本时必须同样以 GPL-3.0 公开源码。上面列出的第三方组件和模型各自沿用原来的许可。
