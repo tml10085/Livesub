@@ -3,8 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// GitHub Actions 每次构建自动递增版本号，可以直接覆盖安装
+// GitHub Actions 每次构建自动递增版本号（versionCode），可以直接覆盖安装。
+// 正式版由打包流程传入 LIVESUB_VERSION（例如 1.0.0）；平时推送的测试版叫 dev.编号
 val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+val releaseVersion = System.getenv("LIVESUB_VERSION")?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "app.livesub"
@@ -15,7 +17,7 @@ android {
         minSdk = 29          // Android 10：系统声音捕获（AudioPlaybackCapture）的最低版本
         targetSdk = 35
         versionCode = buildNumber
-        versionName = "1.0.$buildNumber"
+        versionName = releaseVersion ?: "dev.$buildNumber"
 
         // 本地识别（sherpa-onnx）和本地翻译（llama.cpp）都只有 64 位 ARM 版本
         ndk { abiFilters += "arm64-v8a" }

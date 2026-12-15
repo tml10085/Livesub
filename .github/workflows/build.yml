@@ -3,7 +3,14 @@ name: Build APK
 on:
   push:
     branches: [main]
+  # 手动运行时填版本号（例如 1.0.0）就发正式版：标签 v1.0.0，说明取 release-notes/1.0.0.md，并设为最新版。
+  # 不填就和平时推送一样，发一个测试版（预发布），不会顶掉正式版。
   workflow_dispatch:
+    inputs:
+      version:
+        description: 正式版版本号（例如 1.0.0），留空则打测试版
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -18,6 +25,19 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Check version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ -n "$VERSION" ]; then
+            if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error::版本号要写成 1.0.0 这样的格式"; exit 1
+            fi
+            if [ ! -f "release-notes/$VERSION.md" ]; then
+              echo "::error::缺少更新说明 release-notes/$VERSION.md"; exit 1
+            fi
+          fi
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -54,6 +74,7 @@ jobs:
         env:
           LIVESUB_KEYSTORE: ${{ runner.temp }}/livesub-release.jks
           LIVESUB_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          LIVESUB_VERSION: ${{ inputs.version }}
           LIVESUB_CCACHE: "1"
           CCACHE_DIR: ${{ github.workspace }}/.ccache
           # 按内容判断，不看路径和编译器文件的时间：每次都是新的机器、新装的 NDK，看时间的话永远对不上
@@ -67,7 +88,7 @@ jobs:
           ccache -s || true
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk "Livesub-${{ github.run_number }}.apk"
+        run: cp app/build/outputs/apk/release/app-release.apk "Livesub-${{ inputs.version || github.run_number }}.apk"
 
       - name: Remove signing key
         if: always()
@@ -76,13 +97,26 @@ jobs:
       # 不再另存构建产物（Artifacts）：APK 已经发布在 Releases 里，另存一份只会占满免费的存储额度，
       # 额度满了这一步失败，后面的发布也跟着不执行。
 
-      - name: Publish release
+      - name: Publish test build
+        if: ${{ !inputs.version }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Livesub build ${{ github.run_number }}
-          body: 手机上点下面的 Livesub-${{ github.run_number }}.apk 下载安装。
+          name: Livesub build ${{ github.run_number }}（测试版）
+          body: 测试版，功能可能还没在真机上验证。正式版请到 Releases 里找标着 Latest 的版本。
           files: Livesub-*.apk
+          prerelease: true
+          make_latest: false
+
+      - name: Publish stable release
+        if: ${{ inputs.version }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.version }}
+          name: Livesub ${{ inputs.version }}
+          body_path: release-notes/${{ inputs.version }}.md
+          files: Livesub-*.apk
+          prerelease: false
           make_latest: true
 
       # 单元测试（只测不依赖手机的逻辑）：放在发布之后，失败也不影响出包，只在日志里看得到
