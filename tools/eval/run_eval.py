@@ -26,6 +26,8 @@ from datetime import datetime
 import numpy as np
 import sherpa_onnx
 
+import postfix
+
 SR = 16000
 CHUNK = SR // 10  # the app works in 100 ms chunks
 
@@ -46,35 +48,85 @@ def norm_strict(s):
     return "".join(c for c in s if not (c.isspace() or unicodedata.category(c)[0] in "PS"))
 
 
-def edit_distance(a, b):
-    if len(a) < len(b):
-        a, b = b, a
-    prev = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        cur = [i] + [0] * len(b)
-        for j, cb in enumerate(b, 1):
-            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb))
-        prev = cur
-    return prev[-1]
+def align(ref, hyp):
+    """Levenshtein alignment. Returns (distance, m) where m[i] is the hyp index
+    aligned to ref[i] (match or substitution), or None if ref[i] was deleted."""
+    n, k = len(ref), len(hyp)
+    d = [list(range(k + 1))] + [[i] + [0] * k for i in range(1, n + 1)]
+    for i in range(1, n + 1):
+        ri, row, up = ref[i - 1], d[i], d[i - 1]
+        for j in range(1, k + 1):
+            row[j] = min(up[j] + 1, row[j - 1] + 1, up[j - 1] + (ri != hyp[j - 1]))
+    m = [None] * n
+    i, j = n, k
+    while i > 0 and j > 0:
+        if d[i][j] == d[i - 1][j - 1] + (ref[i - 1] != hyp[j - 1]):
+            m[i - 1] = j - 1
+            i, j = i - 1, j - 1
+        elif d[i][j] == d[i - 1][j] + 1:
+            i -= 1
+        else:
+            j -= 1
+    return d[n][k], m
 
 
-def cer(ref, hyp):
-    return edit_distance(ref, hyp) / max(1, len(ref))
+def find_all(s, k):
+    i = s.find(k)
+    while i >= 0:
+        yield i
+        i = s.find(k, i + 1)
 
 
-def term_hits(ref, hyp, terms):
-    """For each term: occurrences in hyp capped by occurrences in ref.
-    Returns (hit, expected)."""
-    r, h = norm_strict(ref), norm_strict(hyp)
-    hit = exp = 0
+def term_stats(ref, hyp, m, terms):
+    """Per occurrence, using the alignment: a term in the reference counts as hit
+    only if the aligned stretch of the hypothesis is exactly that term. A term
+    in the hypothesis that does not sit on a reference occurrence is a false
+    insertion. Returns (hit, expected, false_inserts)."""
+    hit = exp = fp = 0
     for t in terms:
         k = norm_strict(t)
         if not k:
             continue
-        n = r.count(k)
-        exp += n
-        hit += min(n, h.count(k))
-    return hit, exp
+        matched = set()
+        for s in find_all(ref, k):
+            exp += 1
+            js = [m[i] for i in range(s, s + len(k)) if m[i] is not None]
+            if js and hyp[min(js):max(js) + 1] == k:
+                hit += 1
+                matched.add(min(js))
+        fp += sum(1 for s in find_all(hyp, k) if s not in matched)
+    return hit, exp, fp
+
+
+SENT_END = re.compile(r"(?<=[.?!。？！])\s*")
+
+
+def missed_sentences(ref_raw, m, ref_norm_len):
+    """Share of reference sentences of which less than 20% of the characters are
+    recognised correctly-or-substituted (i.e. the model output nothing there)."""
+    sents = [norm_strict(x) for x in SENT_END.split(ref_raw)]
+    sents = [x for x in sents if len(x) >= 3]
+    pos = missed = 0
+    for x in sents:
+        aligned = sum(1 for i in range(pos, pos + len(x)) if i < ref_norm_len and m[i] is not None)
+        missed += aligned < 0.2 * len(x)
+        pos += len(x)
+    return missed, len(sents)
+
+
+def scores(ref_raw, hyp_raw, terms):
+    r, h = norm_strict(ref_raw), norm_strict(hyp_raw)
+    dist, m = align(r, h)
+    raw_dist, _ = align(norm_raw(ref_raw), norm_raw(hyp_raw))
+    hit, exp, fp = term_stats(r, h, m, terms)
+    ms, ns = missed_sentences(ref_raw, m, len(r))
+    return {
+        "cer_norm": round(dist / max(1, len(r)), 4),
+        "cer_raw": round(raw_dist / max(1, len(norm_raw(ref_raw))), 4),
+        "ref_chars": len(r), "hyp_chars": len(h),
+        "missed_sent": f"{ms}/{ns}",
+        "terms": f"{hit}/{exp}" if exp else "", "term_fp": fp if exp else "",
+    }
 
 
 # ---------------------------------------------------------------- audio
@@ -309,6 +361,8 @@ def main():
     ap.add_argument("--models", required=True, help="directory holding the model folders (see README)")
     ap.add_argument("--groups", default="sensevoice,zipko-off,zipko-str,nemotron,nemotron+hw")
     ap.add_argument("--hotwords-score", type=float, default=1.5)
+    ap.add_argument("--fix", action="store_true",
+                    help="also score each output after postfix.py replacement rules (extra rows <group>+fix)")
     ap.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "out"))
     a = ap.parse_args()
 
@@ -316,19 +370,30 @@ def main():
         man = json.load(f)
     base = os.path.dirname(os.path.abspath(a.manifest))
     rel = lambda x: x if os.path.isabs(x) else os.path.join(base, x)
-    terms, hotwords = [], ""
-    if man.get("terms"):
-        hotwords = rel(man["terms"])
-        with open(hotwords, encoding="utf-8") as f:
-            terms = [l.strip() for l in f if l.strip() and not l.startswith("#")]
-
     os.makedirs(a.out, exist_ok=True)
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
+
+    # The term list may carry # comments; sherpa-onnx gets a clean copy as its hotwords file.
+    terms, hotwords = [], ""
+    if man.get("terms"):
+        with open(rel(man["terms"]), encoding="utf-8") as f:
+            terms = [l.strip() for l in f if l.strip() and not l.lstrip().startswith("#")]
+        hotwords = os.path.join(a.out, f"{run_id}-hotwords.txt")
+        with open(hotwords, "w", encoding="utf-8") as f:
+            f.write("\n".join(terms) + "\n")
+
     lang = man.get("lang", "")
     groups = make_groups(a.models, a.out, lang, hotwords, a.hotwords_score)
     rows = []
+
+    def add(g, item, ref, hyp, extra):
+        row = {"run_id": run_id, "group": g, "item": item["id"], **scores(ref, hyp, terms), **extra}
+        rows.append(row)
+        print(json.dumps(row, ensure_ascii=False), flush=True)
+
     for g in a.groups.split(","):
         factory, main_file, params = groups[g]
+        params = {**params, "lang": lang or "auto", "terms": sorted(terms) if "hw" in params else None}
         t0 = time.time()
         decode = factory()
         load_s = time.time() - t0
@@ -342,21 +407,23 @@ def main():
             audio_s = len(pcm) / SR
             with open(os.path.join(a.out, f"{run_id}-{g}-{item['id']}.txt"), "w", encoding="utf-8") as f:
                 f.write(hyp + "\n")
-            hit, exp = term_hits(ref, hyp, terms)
-            row = {
-                "run_id": run_id, "group": g, "item": item["id"],
-                "cer_raw": round(cer(norm_raw(ref), norm_raw(hyp)), 4),
-                "cer_norm": round(cer(norm_strict(ref), norm_strict(hyp)), 4),
-                "terms": f"{hit}/{exp}" if exp else "",
+            extra = {
                 "rtf": round(took / audio_s, 3), "load_s": round(load_s, 1), "audio_s": round(audio_s, 1),
                 "model_sha": sha256_head(main_file),
                 "params": hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()[:8],
                 "sherpa_onnx": sherpa_onnx.__version__,
             }
-            rows.append(row)
-            print(json.dumps(row, ensure_ascii=False), flush=True)
+            add(g, item, ref, hyp, extra)
+            if a.fix:
+                fixed, log = postfix.apply(hyp, terms)
+                with open(os.path.join(a.out, f"{run_id}-{g}+fix-{item['id']}.log"), "w", encoding="utf-8") as f:
+                    for rule_id, before, after, ctx in log:
+                        f.write(f"{rule_id}\t{before}\t{after}\t{ctx}\n")
+                add(g + "+fix", item, ref, fixed, {**extra, "rtf": ""})
+
     path = os.path.join(a.out, f"{run_id}.csv")
-    with open(path, "w", newline="", encoding="utf-8") as f:
+    # utf-8-sig so Excel on Windows shows Korean/Chinese correctly
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
