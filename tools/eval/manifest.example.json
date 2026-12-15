@@ -1,0 +1,7 @@
+{
+  "lang": "ko",
+  "terms": "terms.txt",
+  "items": [
+    {"id": "sample1", "audio": "sample1.wav", "ref": "sample1.ref.txt"}
+  ]
+}
