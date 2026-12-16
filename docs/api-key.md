@@ -67,15 +67,19 @@ Livesub 的「本地」方式不用 Key，下载模型就能用。
 1. 打开百炼控制台的「免费额度」页：
    - 北京：<https://bailian.console.aliyun.com/cn-beijing/costing-balance/free-quota>
    - 新加坡：<https://modelstudio.console.alibabacloud.com/ap-southeast-1/costing-balance/free-quota>
-2. 先把右下角的 **10 条/页** 改成 **100 条/页**（模型有两百多个，这样只剩三页左右）。然后点右边的 **批量设置**。
+2. 对照下图：
+   - **①** 先把右下角的「10 条/页」改成「100 条/页」（模型有两百多个，这样只剩三页左右）；
+   - **②** 再点右边的「批量设置」。
 
-   ![免费额度页：先改每页条数，再点批量设置](images/bailian-free-quota-1.png)
+   ![免费额度页：① 改每页条数，② 点批量设置](images/bailian-free-quota-1.png)
 
-3. 勾选表头「模型 Code」左边的方框，选中这一页的所有模型，再点右上方的 **批量开启**。
+3. 对照下图：
+   - **③** 勾选表头「模型 Code」左边的方框，选中这一页的所有模型；
+   - **④** 再点上方的「批量开启」。
 
-   ![勾选全部模型，点批量开启](images/bailian-free-quota-2.png)
+   ![③ 勾选本页全部模型，④ 点批量开启](images/bailian-free-quota-2.png)
 
-4. 翻到下一页，重复第 3 步。**每一页都要做一次**，直到最后一页。
+4. 翻到下一页，重复 ③④。**每一页都要做一次**，直到最后一页。
 5. 全部做完后点 **退出批量操作**。随便翻几页，确认「用完即停」那一列都是蓝色的开关、状态是「已开启」。
    至少确认 Livesub 用的两个模型打开了：`qwen3.8-livetranslate-flash-realtime` 和 `qwen-mt-flash`（可以在左上角搜索框输入模型名查找）。
 
