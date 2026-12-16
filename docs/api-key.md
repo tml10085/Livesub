@@ -28,7 +28,11 @@ Livesub 的「本地」方式不用 Key，下载模型就能用。
    确认页面上的地域是 **华北2（北京）**。
 
 3. **创建 API Key**
-   点 **创建 API Key**，弹窗里保持默认：
+   在「按量付费」那一栏点 **创建API-KEY**（不是上面的 Token Plan）：
+
+   ![百炼 API Key 页面](images/bailian-api-key.png)
+
+   弹窗里保持默认：
    - 归属账号：阿里云账号（主账号）
    - 归属业务空间：默认业务空间
    - 权限：全部
@@ -72,7 +76,9 @@ Livesub 的「本地」方式不用 Key，下载模型就能用。
    第一次进入要同意服务条款，Google 会自动帮你建好一个项目。
 
 2. **创建 Key**
-   点 **Create API key**。如果让你选项目，选默认那个就行。
+   左边选 **API Keys**，点右上角 **Create API key**。如果让你选项目，选默认那个就行。
+
+   ![Google AI Studio API Keys 页面](images/gemini-api-key.png)
 
 3. **复制 Key**
    复制生成的 Key，存好。
