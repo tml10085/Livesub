@@ -26,6 +26,10 @@
     <string name="paste_gemini_key">粘贴 Gemini API Key</string>
     <string name="show">显示</string>
     <string name="get_key">获取 Key →</string>
+    <string name="glossary_title">自定义词表</string>
+    <string name="glossary_hint">只对通义千问方式有效。每行一条：原文 = 中文 = English。成员名、歌名、粉丝名会按这里写的翻译。</string>
+    <string name="glossary_reset">恢复默认</string>
+    <string name="glossary_reset_done">已恢复默认词表</string>
     <string name="alibaba_bailian">阿里云百炼</string>
     <string name="qwen_key_hint">所有通义千问方式共用这一个 Key，以 sk- 开头。</string>
     <string name="paste_qwen_key">粘贴阿里云百炼 API Key</string>

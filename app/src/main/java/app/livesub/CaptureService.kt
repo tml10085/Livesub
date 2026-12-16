@@ -157,15 +157,21 @@ class CaptureService : Service(), Translator.Listener {
                 it.setStatus(lastStatus)
                 overlayScreen = currentScreen()
             }
+            val glossary = Glossary.parse(prefs.glossary)
+            if (local || geminiQwen) {
+                val n = glossary.phrases(prefs.langCode).size
+                val note = if (prefs.qwenModel.startsWith("qwen3.8")) "" else "（同传 qwen3.5 不支持，只用于临时译文）"
+                LogStore.log("词表", "自定义词表 $n 条$note")
+            }
             translator = when {
                 fullLocal -> LocalClient(this, prefs.sourceLangCode, LocalClient.target(prefs.langIndex), this)
                 geminiQwen -> GeminiHybridClient(
                     prefs.apiKey, prefs.langCode, prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex,
-                    prefs.qwenLangCode, prefs.sourceLangCode, this
+                    prefs.qwenLangCode, prefs.sourceLangCode, this, glossary.phrases(prefs.langCode)
                 )
                 local -> HybridClient(
                     prefs.qwenKey, prefs.qwenModel, prefs.qwenRegionIndex, prefs.qwenLangCode,
-                    prefs.sourceLangCode, this, prefs.mtLangName
+                    prefs.sourceLangCode, this, prefs.mtLangName, glossary, prefs.langCode
                 ) { l ->
                     val model = prefs.localModel
                     if (model === LocalAsrModel.NEMOTRON) {

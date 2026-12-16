@@ -22,6 +22,9 @@ class HybridClient(
     private val listener: Translator.Listener,
     /** 临时译文的目标语言（英文语言名，如 Chinese）。 */
     liveTargetLang: String,
+    glossary: Glossary,
+    /** 词表按哪种语言取译名（Prefs.LANG_CODES 里的代码）。 */
+    glossaryLang: String,
     createOriginal: (Translator.Listener) -> Translator,
 ) : Translator {
 
@@ -53,10 +56,13 @@ class HybridClient(
                 listener.onFatal(message)
             }
         },
+        glossary.phrases(glossaryLang),
     )
 
     /** “正在说”的半句话的临时译文。 */
-    private val liveTranslator = LiveTranslator.dashScope(apiKey, regionIndex, sourceLang, liveTargetLang) { text ->
+    private val liveTranslator = LiveTranslator.dashScope(
+        apiKey, regionIndex, sourceLang, liveTargetLang, glossary, glossaryLang
+    ) { text ->
         if (!asrFailed) listener.onLiveTranslation(text)
     }
 

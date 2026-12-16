@@ -36,6 +36,11 @@ class Prefs(context: Context) {
         get() = sp.getString("qwenKey", "") ?: ""
         set(value) = sp.edit().putString("qwenKey", value).apply()
 
+    /** 自定义词表（见 [Glossary]）；没改过时用默认词表。 */
+    var glossary: String
+        get() = sp.getString("glossary", null) ?: Glossary.DEFAULT
+        set(value) = sp.edit().putString("glossary", value).apply()
+
     var qwenRegionIndex: Int
         get() = sp.getInt("qwenRegion", 0).coerceIn(QWEN_REGION_LABELS.indices)
         set(value) = sp.edit().putInt("qwenRegion", value).apply()

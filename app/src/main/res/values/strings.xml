@@ -27,6 +27,10 @@
     <string name="paste_gemini_key">Paste Gemini API key</string>
     <string name="show">Show</string>
     <string name="get_key">Get a key →</string>
+    <string name="glossary_title">Custom glossary</string>
+    <string name="glossary_hint">Qwen modes only. One entry per line: source = Chinese = English. Names of members, songs and fans are translated the way you write them here.</string>
+    <string name="glossary_reset">Restore default</string>
+    <string name="glossary_reset_done">Default glossary restored</string>
     <string name="alibaba_bailian">Alibaba Cloud Model Studio</string>
     <string name="qwen_key_hint">All Qwen modes share this key. It starts with sk-.</string>
     <string name="paste_qwen_key">Paste Model Studio API key</string>

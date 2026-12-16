@@ -38,6 +38,8 @@ class QwenLiveClient(
     /** 源语言代码（ko、ja…），空字符串 = 自动识别。只有 qwen3.5 支持指定。 */
     private val sourceLang: String,
     private val listener: Translator.Listener,
+    /** 自定义词表（原文 → 译文），只有 qwen3.8 支持。 */
+    private val phrases: Map<String, String> = emptyMap(),
 ) : Translator {
 
     /** 声音上传：断线暂存补发、排队控制、Opus / PCM 自动选择。 */
@@ -177,8 +179,11 @@ class QwenLiveClient(
 
     private fun sessionUpdate(): String {
         val opus = audio.format.decideForSession()
-        val session = JSONObject()
-            .put("translation", JSONObject().put("language", targetLang))
+        val translation = JSONObject().put("language", targetLang)
+        if (isNewGen && phrases.isNotEmpty()) {
+            translation.put("corpus", JSONObject().put("phrases", JSONObject(phrases as Map<*, *>)))
+        }
+        val session = JSONObject().put("translation", translation)
         if (voiceLayout == 0 || voiceLayout == 2) session.put("voice", VOICE)
         val audioConfig = JSONObject()
         if (voiceLayout == 1 || voiceLayout == 2) audioConfig.put("output", JSONObject().put("voice", VOICE))

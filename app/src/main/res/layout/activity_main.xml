@@ -534,6 +534,40 @@
 
             </LinearLayout>
 
+            <LinearLayout style="@style/Card">
+
+                <TextView
+                    style="@style/CardTitle"
+                    android:text="@string/glossary_title" />
+
+                <TextView
+                    style="@style/Hint"
+                    android:text="@string/glossary_hint" />
+
+                <EditText
+                    android:id="@+id/glossary"
+                    android:layout_width="match_parent"
+                    android:layout_height="220dp"
+                    android:layout_marginTop="6dp"
+                    android:background="@drawable/bg_field"
+                    android:fontFamily="monospace"
+                    android:gravity="top|start"
+                    android:importantForAutofill="no"
+                    android:inputType="textMultiLine|textNoSuggestions"
+                    android:padding="10dp"
+                    android:scrollbars="vertical"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/glossaryReset"
+                    style="@style/TextButton"
+                    android:layout_marginTop="2dp"
+                    android:paddingEnd="16dp"
+                    android:text="@string/glossary_reset" />
+
+            </LinearLayout>
+
             <LinearLayout
                 style="@style/Card"
                 android:paddingBottom="12dp">

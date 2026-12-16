@@ -26,6 +26,8 @@ class GeminiHybridClient(
     qwenTargetLang: String,
     sourceLang: String,
     private val listener: Translator.Listener,
+    /** 自定义词表（原文 → 译文），只给通义千问那一路。 */
+    qwenPhrases: Map<String, String> = emptyMap(),
 ) : Translator {
 
     @Volatile private var geminiFailed = false
@@ -56,6 +58,7 @@ class GeminiHybridClient(
                 listener.onFatal(message)
             }
         },
+        qwenPhrases,
     )
 
     private val gemini = GeminiLiveClient(

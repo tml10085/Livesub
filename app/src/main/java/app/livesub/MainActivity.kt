@@ -64,6 +64,7 @@ class MainActivity : Activity() {
     // 翻译服务与 Key
     private lateinit var geminiKeyEdit: EditText
     private lateinit var qwenKeyEdit: EditText
+    private lateinit var glossaryEdit: EditText
     private lateinit var regionSpinner: Spinner
     private lateinit var modelSpinner: Spinner
     private lateinit var localModelSpinner: Spinner
@@ -127,6 +128,7 @@ class MainActivity : Activity() {
         navHelpValue = findViewById(R.id.navHelpValue)
         geminiKeyEdit = findViewById(R.id.geminiKey)
         qwenKeyEdit = findViewById(R.id.qwenKey)
+        glossaryEdit = findViewById(R.id.glossary)
         regionSpinner = findViewById(R.id.qwenRegion)
         modelSpinner = findViewById(R.id.qwenModel)
         localModelSpinner = findViewById(R.id.localModel)
@@ -161,6 +163,16 @@ class MainActivity : Activity() {
         cloudProvider = prefs.cloudProvider
         geminiKeyEdit.setText(prefs.apiKey)
         qwenKeyEdit.setText(prefs.qwenKey)
+        glossaryEdit.setText(prefs.glossary)
+        // 词表框在可滚动页面里：手指在框内时先让框自己滚
+        glossaryEdit.setOnTouchListener { v, _ ->
+            v.parent.requestDisallowInterceptTouchEvent(true)
+            false
+        }
+        findViewById<View>(R.id.glossaryReset).setOnClickListener {
+            glossaryEdit.setText(Glossary.DEFAULT)
+            toast(getString(R.string.glossary_reset_done))
+        }
         regionSpinner.setSelection(prefs.qwenRegionIndex)
         modelSpinner.setSelection(prefs.qwenModelIndex)
         sourceSpinner.setSelection(prefs.sourceLangIndex)
@@ -643,6 +655,7 @@ class MainActivity : Activity() {
         prefs.qwenKey = qwenKeyEdit.text.toString().trim()
         prefs.qwenRegionIndex = regionSpinner.selectedItemPosition
         prefs.qwenModelIndex = modelSpinner.selectedItemPosition
+        prefs.glossary = glossaryEdit.text.toString()
         prefs.sourceLangIndex = sourceSpinner.selectedItemPosition
         prefs.langIndex = langSpinner.selectedItemPosition
         prefs.sizeIndex = sizeSpinner.selectedItemPosition

@@ -175,6 +175,9 @@ class LiveTranslator(
             regionIndex: Int,
             sourceLang: String,
             targetLangName: String,
+            glossary: Glossary? = null,
+            /** 词表按哪种语言取译名（Prefs.LANG_CODES 里的代码）。 */
+            glossaryLang: String = "",
             onResult: (String) -> Unit,
         ): LiveTranslator {
             val http = OkHttpClient.Builder()
@@ -184,13 +187,17 @@ class LiveTranslator(
             val url = HOSTS[regionIndex.coerceIn(HOSTS.indices)] + "/compatible-mode/v1/chat/completions"
             val source = SOURCE_NAMES[sourceLang] ?: "auto"
             return LiveTranslator(onResult = onResult) { text ->
+                val options = JSONObject().put("source_lang", source).put("target_lang", targetLangName)
+                val terms = glossary?.matching(text, glossaryLang).orEmpty()
+                if (terms.isNotEmpty()) {
+                    options.put("terms", JSONArray().apply {
+                        terms.forEach { (s, t) -> put(JSONObject().put("source", s).put("target", t)) }
+                    })
+                }
                 val body = JSONObject()
                     .put("model", MODEL)
                     .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", text)))
-                    .put(
-                        "translation_options",
-                        JSONObject().put("source_lang", source).put("target_lang", targetLangName)
-                    )
+                    .put("translation_options", options)
                     .toString()
                 val request = Request.Builder()
                     .url(url)
