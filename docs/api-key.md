@@ -67,8 +67,23 @@ Livesub 的「本地」方式不用 Key，下载模型就能用。
 1. 打开百炼控制台的「免费额度」页：
    - 北京：<https://bailian.console.aliyun.com/cn-beijing/costing-balance/free-quota>
    - 新加坡：<https://modelstudio.console.alibabacloud.com/ap-southeast-1/costing-balance/free-quota>
-2. 找到要用的模型，在「操作」里打开**免费额度用完即停**（也可以用「批量设置」一次全开）。
-3. 要在额度还没用完时打开；已经用完或过期的模型打不开。设置生效需要一点时间，手机 App 里不能设。
+2. 先把右下角的 **10 条/页** 改成 **100 条/页**（模型有两百多个，这样只剩三页左右）。然后点右边的 **批量设置**。
+
+   ![免费额度页：先改每页条数，再点批量设置](images/bailian-free-quota-1.png)
+
+3. 勾选表头「模型 Code」左边的方框，选中这一页的所有模型，再点右上方的 **批量开启**。
+
+   ![勾选全部模型，点批量开启](images/bailian-free-quota-2.png)
+
+4. 翻到下一页，重复第 3 步。**每一页都要做一次**，直到最后一页。
+5. 全部做完后点 **退出批量操作**。随便翻几页，确认「用完即停」那一列都是蓝色的开关、状态是「已开启」。
+   至少确认 Livesub 用的两个模型打开了：`qwen3.8-livetranslate-flash-realtime` 和 `qwen-mt-flash`（可以在左上角搜索框输入模型名查找）。
+
+   ![qwen3.8-livetranslate-flash-realtime 已开启用完即停](images/bailian-free-quota-3.png)
+
+注意：
+- 额度已经用完或过期的模型开不了，所以要趁还有额度的时候开。
+- 设置生效需要一点时间；手机 App 里不能设，要用电脑浏览器。
 
 打开后额度一用完，Livesub 会连不上，不会扣钱。想继续用就关掉开关、给账户充值。
 
